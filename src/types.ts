@@ -1,0 +1,20 @@
+export type Meal = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export interface Macro { kcal: number; p: number; c: number; f: number }
+export interface Item extends Macro { name: string; grams: number; group?: string }
+export interface Payload { v: 1; date: string; meal: Meal; items: Item[]; note?: string }
+export interface FoodLog {
+  id: string; date: string; meal: Meal; name: string; grams: number;
+  base: Macro & { grams: number };
+  source: 'ai-import' | 'manual'; importId?: string;
+  group?: string; groupId?: string;
+  createdAt: number; updatedAt: number;
+}
+export interface DailyTarget {
+  effectiveFrom: string; kcal: number; proteinG: number; carbsG: number; fatG: number;
+}
+export interface ImportRecord { id: string; hash: string; importedAt: number; raw: string }
+export interface FavoriteFood {
+  id: string;
+  name: string;
+  base: Macro & { grams: number };
+}
