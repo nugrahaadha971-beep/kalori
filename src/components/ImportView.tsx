@@ -4,7 +4,9 @@ import {
   Check,
   CheckSquare,
   ClipboardCopy,
+  ExternalLink,
   FileCode2,
+  Share2,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -21,12 +23,22 @@ import {
 } from '../ui';
 
 const DRAFT_KEY = 'pk-import-draft';
+const AI_PROVIDER_KEY = 'pk-ai-provider';
+
+type AIProviderId = 'gemini' | 'chatgpt' | 'claude';
+
+const AI_PROVIDERS: { id: AIProviderId; label: string; url: string }[] = [
+  { id: 'gemini', label: 'Gemini', url: 'https://gemini.google.com/app' },
+  { id: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  { id: 'claude', label: 'Claude', url: 'https://claude.ai/new' },
+];
 
 interface ImportViewProps {
   defaultDate: string;
   sharedImport: { text: string; seq: number } | null;
   onManualCopy: (title: string, text: string) => void;
-  onSavedNavigate: (date: string) => void;
+  onSavedNavigate: (date: string, meal?: Meal, count?: number) => void;
+  embedded?: boolean;
 }
 
 interface EditableItem {
@@ -66,14 +78,35 @@ function toItem(e: EditableItem): Item | null {
   return { name, grams, kcal, p, c, f, ...(groupClean ? { group: groupClean } : {}) };
 }
 
+export function defaultMealForHour(hour: number): Meal {
+  if (hour >= 4 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 15) return 'lunch';
+  if (hour >= 17 && hour < 21) return 'dinner';
+  return 'snack';
+}
+
 export function ImportView({
   defaultDate,
   sharedImport,
   onManualCopy,
   onSavedNavigate,
+  embedded = false,
 }: ImportViewProps) {
   const [promptDate, setPromptDate] = useState(defaultDate || localDate());
-  const [promptMeal, setPromptMeal] = useState<Meal>('lunch');
+  const [promptMeal, setPromptMeal] = useState<Meal>(() =>
+    defaultMealForHour(new Date().getHours())
+  );
+  const [aiProvider, setAiProvider] = useState<AIProviderId>(() => {
+    try {
+      const saved = localStorage.getItem(AI_PROVIDER_KEY);
+      if (saved === 'gemini' || saved === 'chatgpt' || saved === 'claude') return saved;
+    } catch {
+      // ignore
+    }
+    return 'gemini';
+  });
+  const canShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const [rawText, setRawText] = useState(() => {
     if (sharedImport?.text) return sharedImport.text;
     try {
@@ -89,7 +122,9 @@ export function ImportView({
   const [repaired, setRepaired] = useState(false);
   const [original, setOriginal] = useState<Payload | null>(null);
   const [editDate, setEditDate] = useState(localDate());
-  const [editMeal, setEditMeal] = useState<Meal>('lunch');
+  const [editMeal, setEditMeal] = useState<Meal>(() =>
+    defaultMealForHour(new Date().getHours())
+  );
   const [editNote, setEditNote] = useState('');
   const [editItems, setEditItems] = useState<EditableItem[]>([]);
   const [duplicate, setDuplicate] = useState(false);
@@ -106,6 +141,18 @@ export function ImportView({
       // Abaikan jika penyimpanan dibatasi
     }
   }, [rawText]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AI_PROVIDER_KEY, aiProvider);
+    } catch {
+      // Abaikan jika penyimpanan dibatasi
+    }
+  }, [aiProvider]);
+
+  useEffect(() => {
+    if (defaultDate) setPromptDate(defaultDate);
+  }, [defaultDate]);
 
   useEffect(() => {
     if (!copiedFlag) return;
@@ -170,6 +217,36 @@ export function ImportView({
     if (ok) {
       setCopiedFlag('prompt');
     } else {
+      onManualCopy('Salin Prompt AI', prompt);
+    }
+  };
+
+  const handleCopyAndOpenAI = () => {
+    const prompt = buildPrompt(promptDate, promptMeal);
+    const target = AI_PROVIDERS.find((p) => p.id === aiProvider) ?? AI_PROVIDERS[0];
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard
+          .writeText(prompt)
+          .then(() => setCopiedFlag('prompt'))
+          .catch(() => onManualCopy('Salin Prompt AI', prompt));
+      } else {
+        onManualCopy('Salin Prompt AI', prompt);
+      }
+    } catch {
+      onManualCopy('Salin Prompt AI', prompt);
+    }
+    window.open(target.url, '_blank', 'noopener');
+  };
+
+  const handleSharePrompt = async () => {
+    if (!canShare) return;
+    const prompt = buildPrompt(promptDate, promptMeal);
+    try {
+      await navigator.share({ text: prompt });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return;
       onManualCopy('Salin Prompt AI', prompt);
     }
   };
@@ -298,6 +375,10 @@ export function ImportView({
       } catch {
         // ignore
       }
+      if (embedded) {
+        onSavedNavigate(targetDate, editMeal, count);
+        return;
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Gagal menyimpan impor.');
     } finally {
@@ -306,18 +387,30 @@ export function ImportView({
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+    <div className={embedded ? 'flex flex-col gap-4' : 'grid grid-cols-1 md:grid-cols-12 gap-6 items-start'}>
       {/* Kolom Kiri: Salin Prompt + Kotak Tempel */}
-      <section className="md:col-span-5 flex flex-col gap-4">
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
-          <div className="border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
-            <h1 className="text-2xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
-              Import AI
-            </h1>
-            <p className="text-sm text-neutral-600 dark:text-neutral-300 mt-1.5">
+      <section className={embedded ? 'flex flex-col gap-4' : 'md:col-span-5 flex flex-col gap-4'}>
+        <div
+          className={
+            embedded
+              ? 'flex flex-col gap-4'
+              : 'border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4'
+          }
+        >
+          {embedded ? (
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">
               Salin prompt ke aplikasi AI pilihan Anda, lalu tempel balasan JSON di bawah ini. Tidak ada data yang dikirim ke server.
             </p>
-          </div>
+          ) : (
+            <div className="border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
+              <h1 className="text-2xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
+                Import AI
+              </h1>
+              <p className="text-sm text-neutral-600 dark:text-neutral-300 mt-1.5">
+                Salin prompt ke aplikasi AI pilihan Anda, lalu tempel balasan JSON di bawah ini. Tidak ada data yang dikirim ke server.
+              </p>
+            </div>
+          )}
 
           {fromShare && (
             <div
@@ -366,23 +459,75 @@ export function ImportView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCopyPrompt}
-            className="w-full min-h-[48px] border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#0d110f] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-950 dark:text-neutral-100 text-sm font-bold flex items-center justify-center gap-2"
-          >
-            {copiedFlag === 'prompt' ? (
-              <>
-                <Check className="w-4 h-4 text-[#15803d] dark:text-[#22c55e]" />
-                Prompt tersalin
-              </>
-            ) : (
-              <>
-                <ClipboardCopy className="w-4 h-4" />
-                Salin prompt
-              </>
-            )}
-          </button>
+          <div className="flex flex-col gap-2">
+            <div className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
+              Pilih aplikasi AI
+            </div>
+            <div
+              className="grid grid-cols-3 border border-neutral-950 dark:border-neutral-300"
+              role="group"
+              aria-label="Pilih aplikasi AI"
+            >
+              {AI_PROVIDERS.map((p) => {
+                const active = aiProvider === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setAiProvider(p.id)}
+                    aria-pressed={active}
+                    className={`min-h-[44px] px-2 text-xs font-bold whitespace-nowrap ${
+                      active
+                        ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                        : 'text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyAndOpenAI}
+              className="w-full min-h-[48px] bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center justify-center gap-2"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Salin & buka AI
+            </button>
+
+            <div className={`grid gap-2 ${canShare ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                className="w-full min-h-[44px] border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#0d110f] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-950 dark:text-neutral-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {copiedFlag === 'prompt' ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#15803d] dark:text-[#22c55e]" />
+                    Prompt tersalin
+                  </>
+                ) : (
+                  <>
+                    <ClipboardCopy className="w-4 h-4" />
+                    Salin saja
+                  </>
+                )}
+              </button>
+
+              {canShare && (
+                <button
+                  type="button"
+                  onClick={() => void handleSharePrompt()}
+                  className="w-full min-h-[44px] border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#0d110f] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-950 dark:text-neutral-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Share2 className="w-4 h-4" />
+                  Bagikan ke AI
+                </button>
+              )}
+            </div>
+          </div>
 
           <div className="border-t border-neutral-300 dark:border-neutral-700 pt-4 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -437,7 +582,7 @@ export function ImportView({
       </section>
 
       {/* Kolom Kanan: Error, Preview & Simpan */}
-      <section className="md:col-span-7 flex flex-col gap-4">
+      <section className={embedded ? 'flex flex-col gap-4' : 'md:col-span-7 flex flex-col gap-4'}>
         {savedInfo && (
           <div
             className="border-2 border-[#15803d] dark:border-[#22c55e] bg-white dark:bg-[#151b18] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"

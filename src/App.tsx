@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
-import { BarChart3, FileCode2, Moon, Smartphone, Sun, Utensils, WifiOff } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BarChart3, Moon, Smartphone, Sun, Utensils, WifiOff } from 'lucide-react';
 import { localDate } from './lib';
 import { TodayView } from './components/TodayView';
-import { ImportView } from './components/ImportView';
 import { HistoryView } from './components/HistoryView';
 import { ManualCopyDialog } from './components/ManualCopyDialog';
+import { useBackClose } from './useBackStack';
 import { useOnlineStatus, usePWAInstall } from './usePWAInstall';
 
-type Tab = 'today' | 'import' | 'history';
+type Tab = 'today' | 'history';
 
 const THEME_KEY = 'pk-theme';
 const IMPORT_DRAFT_KEY = 'pk-import-draft';
@@ -26,6 +26,32 @@ export default function App() {
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, install } = usePWAInstall();
+  const lastKnownTodayRef = useRef<string>(localDate());
+  const selectedDateRef = useRef<string>(selectedDate);
+  selectedDateRef.current = selectedDate;
+
+  useBackClose(manualCopy !== null, () => setManualCopy(null));
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const syncTodayIfNeeded = () => {
+      if (document.visibilityState === 'hidden') return;
+      const nowToday = localDate();
+      if (nowToday !== lastKnownTodayRef.current) {
+        const prevToday = lastKnownTodayRef.current;
+        lastKnownTodayRef.current = nowToday;
+        if (selectedDateRef.current === prevToday) {
+          setSelectedDate(nowToday);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', syncTodayIfNeeded);
+    window.addEventListener('focus', syncTodayIfNeeded);
+    return () => {
+      document.removeEventListener('visibilitychange', syncTodayIfNeeded);
+      window.removeEventListener('focus', syncTodayIfNeeded);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
@@ -52,7 +78,7 @@ export default function App() {
         // ignore
       }
       setSharedImport((prev) => ({ text: combined, seq: (prev?.seq ?? 0) + 1 }));
-      setTab('import');
+      setTab('today');
     }
   }, []);
 
@@ -134,15 +160,9 @@ export default function App() {
               setTab('history');
               window.scrollTo({ top: 0 });
             }}
-          />
-        )}
-
-        {tab === 'import' && (
-          <ImportView
-            defaultDate={selectedDate}
             sharedImport={sharedImport}
+            onClearSharedImport={() => setSharedImport(null)}
             onManualCopy={(title, text) => setManualCopy({ title, text })}
-            onSavedNavigate={handleOpenDate}
           />
         )}
 
@@ -159,11 +179,10 @@ export default function App() {
         aria-label="Navigasi utama"
         className="fixed bottom-0 left-0 right-0 z-30 bg-white dark:bg-[#151b18] border-t-2 border-neutral-950 dark:border-neutral-200 pb-safe"
       >
-        <div className="max-w-5xl mx-auto grid grid-cols-3 h-16">
+        <div className="max-w-5xl mx-auto grid grid-cols-2 h-16">
           {(
             [
               { id: 'today', label: 'Hari Ini', Icon: Utensils },
-              { id: 'import', label: 'Import AI', Icon: FileCode2 },
               { id: 'history', label: 'Riwayat', Icon: BarChart3 },
             ] as const
           ).map(({ id, label, Icon }) => {

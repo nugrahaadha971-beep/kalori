@@ -13,8 +13,18 @@ export interface DailyTarget {
   effectiveFrom: string; kcal: number; proteinG: number; carbsG: number; fatG: number;
 }
 export interface ImportRecord { id: string; hash: string; importedAt: number; raw: string }
+export interface FavoriteItem {
+  name: string;
+  base: Macro & { grams: number };
+}
 export interface FavoriteFood {
   id: string;
   name: string;
   base: Macro & { grams: number };
+  items?: FavoriteItem[];
+}
+export interface WeightEntry {
+  date: string;
+  kg: number;
+  updatedAt: number;
 }

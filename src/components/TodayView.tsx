@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Check,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
+  FileCode2,
   Layers,
   Plus,
   Search,
@@ -27,13 +30,19 @@ import {
   copyLogsToDate,
   correctLog,
   deleteFavorite,
+  exportBackup,
   groupLogs,
+  moveLogs,
+  normalizeGroupKey,
+  recordBackupNow,
   saveFavorite,
   scaleGroup,
+  shouldShowBackupReminder,
+  snoozeBackupReminder,
   ungroupLog,
   updatePortion,
 } from '../repo';
-import type { FavoriteFood, FoodLog, Item, Macro, Meal } from '../types';
+import type { FavoriteFood, FavoriteItem, FoodLog, Item, Macro, Meal } from '../types';
 import {
   MEAL_LABELS,
   MEAL_ORDER,
@@ -44,11 +53,17 @@ import {
   fmtNumInput,
   shiftDate,
 } from '../ui';
+import { useBackClose } from '../useBackStack';
+
+import { ImportView } from './ImportView';
 
 interface TodayViewProps {
   selectedDate: string;
   onDateChange: (date: string) => void;
   onGoToSettings: () => void;
+  sharedImport?: { text: string; seq: number } | null;
+  onClearSharedImport?: () => void;
+  onManualCopy: (title: string, text: string) => void;
 }
 
 interface EditorState {
@@ -87,6 +102,25 @@ interface GroupModalState {
   rename: string;
   resetToBase: boolean;
   error: string | null;
+}
+
+interface MoveModalState {
+  label: string;
+  logs: FoodLog[];
+  sourceDate: string;
+  sourceMeal: Meal;
+  targetDate: string;
+  targetMeal: Meal;
+  detachGroup: boolean;
+  error: string | null;
+}
+
+interface ConfirmDialogState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => Promise<void> | void;
 }
 
 type MealEntry =
@@ -143,6 +177,9 @@ export function TodayView({
   selectedDate,
   onDateChange,
   onGoToSettings,
+  sharedImport = null,
+  onClearSharedImport,
+  onManualCopy,
 }: TodayViewProps) {
   const today = localDate();
   const yesterday = shiftDate(selectedDate, -1);
@@ -165,16 +202,60 @@ export function TodayView({
   const [selectedFavId, setSelectedFavId] = useState<string | null>(null);
   const [copyPreview, setCopyPreview] = useState<CopyPreviewState | null>(null);
   const [mergeModal, setMergeModal] = useState<MergeModalState | null>(null);
+  const oldestLog = useLiveQuery(() => db.foodLogs.orderBy('createdAt').first(), []);
   const [groupModal, setGroupModal] = useState<GroupModalState | null>(null);
+  const [moveModal, setMoveModal] = useState<MoveModalState | null>(null);
+  const [reminderTick, setReminderTick] = useState(0);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [undoState, setUndoState] = useState<{ label: string; logs: FoodLog[] } | null>(null);
+  const [undoState, setUndoState] = useState<{
+    kind: 'delete' | 'move';
+    label: string;
+    logs: FoodLog[];
+  } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const openImportPanel = useCallback(() => {
+    setImportOpen(true);
+  }, []);
+
+  const closeImportPanel = useCallback(() => {
+    setImportOpen(false);
+    onClearSharedImport?.();
+  }, [onClearSharedImport]);
+
+  useEffect(() => {
+    if (!sharedImport) return;
+    openImportPanel();
+  }, [sharedImport?.seq, openImportPanel]);
+
+  useBackClose(editor !== null, () => setEditor(null));
+  useBackClose(groupModal !== null, () => setGroupModal(null));
+  useBackClose(mergeModal !== null, () => setMergeModal(null));
+  useBackClose(copyPreview !== null, () => setCopyPreview(null));
+  useBackClose(moveModal !== null, () => setMoveModal(null));
+  useBackClose(importOpen, closeImportPanel);
+  useBackClose(confirmDialog !== null, () => setConfirmDialog(null));
+
+  const backupReminder = useMemo(
+    () => shouldShowBackupReminder(oldestLog?.createdAt ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [oldestLog?.createdAt, reminderTick]
+  );
 
   useEffect(() => {
     if (!undoState) return;
     const t = window.setTimeout(() => setUndoState(null), 6500);
     return () => window.clearTimeout(t);
   }, [undoState]);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const t = window.setTimeout(() => setStatusNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [statusNotice]);
 
   useEffect(() => {
     if (!favMessage) return;
@@ -433,33 +514,170 @@ export function TodayView({
   const handleDeleteGroup = async (entry: Extract<MealEntry, { kind: 'group' }>) => {
     const ids = entry.logs.map((l) => l.id);
     await db.foodLogs.bulkDelete(ids);
-    setUndoState({ label: entry.groupName, logs: entry.logs });
+    setUndoState({ kind: 'delete', label: entry.groupName, logs: entry.logs });
   };
 
-  const handleSaveAsFavorite = async () => {
+  const openMoveModal = (
+    label: string,
+    logsToMove: FoodLog[],
+    sourceMeal: Meal,
+    detachGroup: boolean
+  ) => {
+    if (!logsToMove.length) return;
+    setMoveModal({
+      label,
+      logs: logsToMove,
+      sourceDate: selectedDate,
+      sourceMeal,
+      targetDate: selectedDate,
+      targetMeal: sourceMeal,
+      detachGroup,
+      error: null,
+    });
+  };
+
+  const handleConfirmMove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveModal || saving) return;
+    if (!moveModal.targetDate) {
+      setMoveModal({ ...moveModal, error: 'Pilih tanggal tujuan.' });
+      return;
+    }
+    if (
+      moveModal.targetDate === moveModal.sourceDate &&
+      moveModal.targetMeal === moveModal.sourceMeal
+    ) {
+      setMoveModal({ ...moveModal, error: 'Pilih tanggal atau waktu makan yang berbeda.' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const snapshot = moveModal.logs.map((l) => ({ ...l }));
+      await moveLogs(moveModal.logs, moveModal.targetDate, moveModal.targetMeal, {
+        detachGroup: moveModal.detachGroup,
+      });
+      setUndoState({ kind: 'move', label: moveModal.label, logs: snapshot });
+      setMoveModal(null);
+      setEditor(null);
+    } catch (err) {
+      setMoveModal({
+        ...moveModal,
+        error: err instanceof Error ? err.message : 'Gagal memindahkan catatan.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuickBackup = async () => {
+    try {
+      const blob = await exportBackup();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pencatat-kalori-${today}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      recordBackupNow();
+      setReminderTick((v) => v + 1);
+      setStatusNotice(`Backup pencatat-kalori-${today}.json berhasil diunduh.`);
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : 'Gagal membuat file backup.');
+    }
+  };
+
+  const handleSnoozeBackup = () => {
+    snoozeBackupReminder();
+    setReminderTick((v) => v + 1);
+  };
+
+  const saveFavoriteWithConfirm = (
+    name: string,
+    base: Macro & { grams: number },
+    items: FavoriteItem[] | undefined,
+    onDone: () => void,
+    onErr: (msg: string) => void
+  ) => {
+    const key = normalizeGroupKey(name);
+    const existing = (favorites ?? []).find((fav) => normalizeGroupKey(fav.name) === key);
+    const performSave = async () => {
+      try {
+        await saveFavorite(name, base, items);
+        onDone();
+      } catch (err) {
+        onErr(err instanceof Error ? err.message : 'Gagal menyimpan favorit.');
+      }
+    };
+    if (existing) {
+      setConfirmDialog({
+        title: 'Timpa favorit?',
+        message: `Favorit "${existing.name}" sudah ada. Timpa angka gizinya dengan data terbaru ini?`,
+        confirmLabel: 'Timpa',
+        onConfirm: performSave,
+      });
+    } else {
+      void performSave();
+    }
+  };
+
+  const handleSaveGroupAsFavorite = (entry: Extract<MealEntry, { kind: 'group' }>) => {
+    const items: FavoriteItem[] = entry.logs.map((l) => {
+      const cur = nutrition(l);
+      return {
+        name: l.name,
+        base: { grams: l.grams, kcal: cur.kcal, p: cur.p, c: cur.c, f: cur.f },
+      };
+    });
+    const totalGrams = items.reduce((sum, it) => sum + it.base.grams, 0);
+    const totalMacros = total(items.map((it) => it.base));
+    saveFavoriteWithConfirm(
+      entry.groupName,
+      {
+        grams: totalGrams,
+        kcal: totalMacros.kcal,
+        p: totalMacros.p,
+        c: totalMacros.c,
+        f: totalMacros.f,
+      },
+      items,
+      () => setStatusNotice(`Grup "${entry.groupName}" tersimpan ke favorit.`),
+      (msg) => setStatusNotice(msg)
+    );
+  };
+
+  const handleSaveAsFavorite = () => {
     if (!editor || editor.mode !== 'edit' || !editor.log) return;
     setFormError(null);
     setFavMessage(null);
-    try {
-      if (editor.editTab === 'portion') {
-        await saveFavorite(editor.log.name, editor.log.base);
-      } else {
-        const name = editor.name.trim();
-        const grams = parseNum(editor.grams);
-        const kcal = parseNum(editor.kcal);
-        const p = parseNum(editor.p);
-        const c = parseNum(editor.c);
-        const f = parseNum(editor.f);
-        if (!name || !(grams > 0) || [kcal, p, c, f].some((n) => !Number.isFinite(n) || n < 0)) {
-          setFormError('Lengkapi nama dan angka gizi yang valid sebelum menyimpan favorit.');
-          return;
-        }
-        await saveFavorite(name, { grams, kcal, p, c, f });
-      }
-      setFavMessage('Tersimpan ke makanan favorit.');
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan favorit.');
+    if (editor.editTab === 'portion') {
+      saveFavoriteWithConfirm(
+        editor.log.name,
+        editor.log.base,
+        undefined,
+        () => setFavMessage('Tersimpan ke makanan favorit.'),
+        (msg) => setFormError(msg)
+      );
+      return;
     }
+    const name = editor.name.trim();
+    const grams = parseNum(editor.grams);
+    const kcal = parseNum(editor.kcal);
+    const p = parseNum(editor.p);
+    const c = parseNum(editor.c);
+    const f = parseNum(editor.f);
+    if (!name || !(grams > 0) || [kcal, p, c, f].some((n) => !Number.isFinite(n) || n < 0)) {
+      setFormError('Lengkapi nama dan angka gizi yang valid sebelum menyimpan favorit.');
+      return;
+    }
+    saveFavoriteWithConfirm(
+      name,
+      { grams, kcal, p, c, f },
+      undefined,
+      () => setFavMessage('Tersimpan ke makanan favorit.'),
+      (msg) => setFormError(msg)
+    );
   };
 
   const handleSaveEditor = async (e: React.FormEvent) => {
@@ -545,7 +763,7 @@ export function TodayView({
 
   const handleDelete = async (log: FoodLog) => {
     await db.foodLogs.delete(log.id);
-    setUndoState({ label: log.name, logs: [log] });
+    setUndoState({ kind: 'delete', label: log.name, logs: [log] });
     setEditor(null);
   };
 
@@ -569,13 +787,19 @@ export function TodayView({
   const favPreview = useMemo(() => {
     if (!selectedFavorite || !editor) return null;
     const g = parseNum(editor.grams);
-    if (!(g > 0 && Number.isFinite(g))) return null;
+    if (!(g > 0 && Number.isFinite(g)) || !(selectedFavorite.base.grams > 0)) return null;
     const r = g / selectedFavorite.base.grams;
+    const items = selectedFavorite.items?.map((comp) => ({
+      name: comp.name,
+      grams: comp.base.grams * r,
+      kcal: comp.base.kcal * r,
+    }));
     return {
       kcal: selectedFavorite.base.kcal * r,
       p: selectedFavorite.base.p * r,
       c: selectedFavorite.base.c * r,
       f: selectedFavorite.base.f * r,
+      items,
     };
   }, [selectedFavorite, editor]);
 
@@ -623,6 +847,46 @@ export function TodayView({
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+      {backupReminder.show && (
+        <div
+          className="md:col-span-12 border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-wrap items-center justify-between gap-3"
+          role="region"
+          aria-label="Pengingat backup"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-neutral-950 dark:text-neutral-100" />
+            <div className="min-w-0">
+              <div className="text-sm font-black text-neutral-950 dark:text-neutral-50">
+                Waktunya backup data
+              </div>
+              <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-0.5">
+                {backupReminder.neverBackedUp
+                  ? `Kamu belum pernah backup dan catatan tertua sudah ${backupReminder.daysSince ?? 14} hari.`
+                  : `Backup terakhir sudah ${backupReminder.daysSince ?? 14} hari yang lalu.`}{' '}
+                Semua data hanya tersimpan di perangkat ini.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSnoozeBackup}
+              className="min-h-[44px] px-3 border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap"
+            >
+              Ingatkan besok
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQuickBackup()}
+              className="min-h-[44px] px-4 bg-[#15803d] hover:bg-[#166534] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              Backup sekarang
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Kolom Kiri: Pemilih tanggal + Label Nilai Gizi Harian */}
       <section className="md:col-span-5 md:sticky md:top-18 flex flex-col gap-4">
         <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4">
@@ -808,22 +1072,30 @@ export function TodayView({
             })}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => openCreate('breakfast', 'manual')}
-              className="min-h-[48px] bg-[#15803d] hover:bg-[#166534] text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-colors"
+              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 bg-[#15803d] hover:bg-[#166534] text-white font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-colors"
             >
-              <Plus className="w-4 h-4" />
-              Tambah Manual
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Tambah Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={openImportPanel}
+              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 border-2 border-[#15803d] dark:border-[#22c55e] text-[#15803d] dark:text-[#22c55e] hover:bg-[#15803d]/10 font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-colors"
+            >
+              <FileCode2 className="w-4 h-4 shrink-0" />
+              <span>Import AI</span>
             </button>
             <button
               type="button"
               onClick={() => openCreate('breakfast', 'favorite')}
-              className="min-h-[48px] border-2 border-neutral-950 dark:border-neutral-200 text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 font-bold text-sm flex items-center justify-center gap-1.5 transition-colors"
+              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 border-2 border-neutral-950 dark:border-neutral-200 text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-colors"
             >
-              <Star className="w-4 h-4" />
-              Favorit ({favorites?.length ?? 0})
+              <Star className="w-4 h-4 shrink-0" />
+              <span>Favorit ({favorites?.length ?? 0})</span>
             </button>
           </div>
         </div>
@@ -841,7 +1113,7 @@ export function TodayView({
             const mealEntries = buildMealEntries(mealLogs);
             const yMealLogs = yesterdayGrouped[meal];
             const sub = total(mealLogs.map((l) => nutrition(l)));
-            const hasActions = yMealLogs.length > 0 || mealLogs.length >= 2;
+            const hasActions = yMealLogs.length > 0 || mealLogs.length >= 1;
             return (
               <div
                 key={meal}
@@ -881,6 +1153,16 @@ export function TodayView({
 
                   {hasActions && (
                     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200 dark:border-neutral-700 pt-1.5">
+                      {mealLogs.length >= 1 && (
+                        <button
+                          type="button"
+                          onClick={() => openMoveModal(MEAL_LABELS[meal], mealLogs, meal, false)}
+                          className="min-h-[44px] px-3 text-xs font-bold text-neutral-900 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <ArrowRightLeft className="w-4 h-4" />
+                          Pindahkan
+                        </button>
+                      )}
                       {mealLogs.length >= 2 && (
                         <button
                           type="button"
@@ -986,7 +1268,23 @@ export function TodayView({
 
                           {isExpanded && (
                             <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#111613]">
-                              <div className="px-4 py-1.5 flex items-center justify-end gap-2 border-b border-neutral-200 dark:border-neutral-800">
+                              <div className="px-4 py-1.5 flex flex-wrap items-center justify-end gap-2 border-b border-neutral-200 dark:border-neutral-800">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveGroupAsFavorite(entry)}
+                                  className="min-h-[44px] px-3 text-xs font-bold text-neutral-900 dark:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  <Star className="w-4 h-4" />
+                                  Simpan favorit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openMoveModal(entry.groupName, entry.logs, meal, false)}
+                                  className="min-h-[44px] px-3 text-xs font-bold text-neutral-900 dark:text-neutral-100 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  <ArrowRightLeft className="w-4 h-4" />
+                                  Pindahkan
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => openGroupModal(entry)}
@@ -1044,14 +1342,14 @@ export function TodayView({
         )}
       </section>
 
-      {/* Banner Urungkan Hapus */}
+      {/* Banner Urungkan Hapus / Pindah */}
       {undoState && (
         <div
           className="fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:max-w-sm z-40 border-2 border-neutral-950 dark:border-neutral-200 bg-neutral-950 dark:bg-neutral-100 text-white dark:text-neutral-950 px-4 py-2 flex items-center justify-between gap-3"
           role="status"
         >
           <span className="text-sm font-medium truncate">
-            Dihapus: {undoState.label}
+            {undoState.kind === 'move' ? 'Dipindahkan' : 'Dihapus'}: {undoState.label}
             {undoState.logs.length > 1 ? ` (${undoState.logs.length} item)` : ''}
           </span>
           <div className="flex items-center gap-1 shrink-0">
@@ -1072,6 +1370,138 @@ export function TodayView({
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Modal Pindahkan Catatan */}
+      {moveModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end md:items-center justify-center bg-black/50 p-0 md:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="move-modal-title"
+          onClick={() => setMoveModal(null)}
+        >
+          <form
+            onSubmit={handleConfirmMove}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-md bg-white dark:bg-[#151b18] border-t-4 border-neutral-950 dark:border-neutral-200 md:border-2 p-5 pb-safe flex flex-col gap-4"
+          >
+            <div className="flex items-center justify-between gap-3 border-b-2 border-neutral-950 dark:border-neutral-200 pb-3">
+              <div className="min-w-0">
+                <h2
+                  id="move-modal-title"
+                  className="text-lg font-black text-neutral-950 dark:text-neutral-50 truncate"
+                >
+                  Pindahkan Catatan
+                </h2>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
+                  {moveModal.label}
+                  {moveModal.logs.length > 1 ? ` (${moveModal.logs.length} item)` : ''} · dari{' '}
+                  {fmtDateShort(moveModal.sourceDate)} ({MEAL_LABELS[moveModal.sourceMeal]})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveModal(null)}
+                aria-label="Tutup"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-neutral-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {moveModal.detachGroup && (
+              <div className="border border-neutral-950 dark:border-neutral-300 bg-neutral-100 dark:bg-[#0d110f] p-3 text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                Karena hanya satu komponen grup yang dipindahkan, item ini akan dilepaskan dari grupnya.
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="move-target-date"
+                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+              >
+                Tanggal tujuan
+              </label>
+              <input
+                id="move-target-date"
+                type="date"
+                value={moveModal.targetDate}
+                onChange={(e) =>
+                  setMoveModal({ ...moveModal, targetDate: e.target.value, error: null })
+                }
+                className="w-full min-h-[48px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="move-target-meal"
+                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+              >
+                Waktu makan tujuan
+              </label>
+              <select
+                id="move-target-meal"
+                value={moveModal.targetMeal}
+                onChange={(e) =>
+                  setMoveModal({ ...moveModal, targetMeal: e.target.value as Meal, error: null })
+                }
+                className="w-full min-h-[48px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              >
+                {MEAL_ORDER.map((m) => (
+                  <option key={m} value={m}>
+                    {MEAL_LABELS[m]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {moveModal.error && (
+              <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+                {moveModal.error}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-neutral-300 dark:border-neutral-700">
+              <button
+                type="button"
+                onClick={() => setMoveModal(null)}
+                className="min-h-[44px] px-4 border border-neutral-300 dark:border-neutral-700 text-sm font-bold text-neutral-900 dark:text-neutral-100"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[44px] px-5 bg-[#15803d] hover:bg-[#166534] disabled:opacity-50 text-white text-sm font-bold"
+              >
+                {saving ? 'Memindahkan...' : 'Pindahkan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pemberitahuan Status */}
+      {statusNotice && !undoState && (
+        <div
+          className="fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:max-w-sm z-40 border-2 border-neutral-950 dark:border-neutral-200 bg-neutral-950 dark:bg-neutral-100 text-white dark:text-neutral-950 px-4 py-2 flex items-center justify-between gap-3"
+          role="status"
+        >
+          <span className="text-sm font-medium flex items-center gap-2 min-w-0">
+            <Check className="w-4 h-4 text-[#4ade80] dark:text-[#15803d] shrink-0" />
+            <span className="leading-snug">{statusNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            aria-label="Tutup pemberitahuan"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-300 dark:text-neutral-600 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -1679,15 +2109,25 @@ export function TodayView({
                               {fav.name}
                             </span>
                             <span className="text-xs text-neutral-600 dark:text-neutral-400 tabular-nums">
+                              {fav.items?.length ? `${fav.items.length} komponen · ` : ''}
                               {fmtGram(fav.base.grams)} g · {fmtKcal(fav.base.kcal)} kkal · P{fmtGram(fav.base.p)} K{fmtGram(fav.base.c)} L{fmtGram(fav.base.f)}
                             </span>
                           </button>
                           <button
                             type="button"
                             aria-label={`Hapus favorit ${fav.name}`}
-                            onClick={async () => {
-                              await deleteFavorite(fav.id);
-                              if (selectedFavId === fav.id) setSelectedFavId(null);
+                            onClick={() => {
+                              setConfirmDialog({
+                                title: 'Hapus favorit?',
+                                message: `Hapus "${fav.name}" dari daftar makanan favorit? Catatan harian yang sudah tersimpan tidak ikut terhapus.`,
+                                confirmLabel: 'Hapus favorit',
+                                danger: true,
+                                onConfirm: async () => {
+                                  await deleteFavorite(fav.id);
+                                  if (selectedFavId === fav.id) setSelectedFavId(null);
+                                  setStatusNotice(`Favorit "${fav.name}" dihapus.`);
+                                },
+                              });
                             }}
                             className="min-h-[44px] min-w-[44px] flex items-center justify-center border-l border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100"
                           >
@@ -1706,7 +2146,7 @@ export function TodayView({
                         htmlFor="fav-grams"
                         className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
                       >
-                        Gramasi (g)
+                        {selectedFavorite.items?.length ? 'Total gramasi (g)' : 'Gramasi (g)'}
                       </label>
                       <input
                         id="fav-grams"
@@ -1716,6 +2156,25 @@ export function TodayView({
                         onChange={(e) => setEditor({ ...editor, grams: e.target.value })}
                         className="w-full min-h-[48px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-lg font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
                       />
+                      {selectedFavorite.items?.length ? (
+                        <div className="mt-2 grid grid-cols-4 gap-1.5">
+                          {[0.5, 1, 1.5, 2].map((mult) => (
+                            <button
+                              key={mult}
+                              type="button"
+                              onClick={() =>
+                                setEditor({
+                                  ...editor,
+                                  grams: fmtNumInput(selectedFavorite.base.grams * mult),
+                                })
+                              }
+                              className="min-h-[44px] border border-neutral-950 dark:border-neutral-400 text-xs font-bold tabular-nums text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                            >
+                              {String(mult).replace('.', ',')}×
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                     {favPreview && (
                       <div className="border border-neutral-950 dark:border-neutral-400 p-3 bg-neutral-50 dark:bg-[#0d110f] tabular-nums">
@@ -1730,6 +2189,20 @@ export function TodayView({
                         <div className="text-xs text-neutral-700 dark:text-neutral-300">
                           Protein {fmtGram(favPreview.p)} g · Karbo {fmtGram(favPreview.c)} g · Lemak {fmtGram(favPreview.f)} g
                         </div>
+                        {favPreview.items && favPreview.items.length > 0 && (
+                          <ul className="mt-2 pt-2 border-t border-neutral-300 dark:border-neutral-700 divide-y divide-neutral-200 dark:divide-neutral-800 text-xs">
+                            {favPreview.items.map((comp, idx) => (
+                              <li key={`${comp.name}-${idx}`} className="py-1 flex items-center justify-between gap-2">
+                                <span className="text-neutral-800 dark:text-neutral-200 truncate">
+                                  {comp.name}
+                                </span>
+                                <span className="font-bold text-neutral-950 dark:text-neutral-100 whitespace-nowrap shrink-0">
+                                  {fmtGram(comp.grams)} g · {fmtKcal(comp.kcal)} kkal
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     )}
                   </>
@@ -1896,24 +2369,25 @@ export function TodayView({
                   </div>
                 </div>
 
-                {editor.mode === 'edit' && editor.log?.group && (
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1 min-w-0">
-                      <label
-                        htmlFor="editor-group"
-                        className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
-                      >
-                        Grup hidangan
-                      </label>
-                      <input
-                        id="editor-group"
-                        type="text"
-                        maxLength={80}
-                        value={editor.group}
-                        onChange={(e) => setEditor({ ...editor, group: e.target.value })}
-                        className="w-full min-h-[44px] border border-neutral-400 dark:border-neutral-600 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
-                      />
-                    </div>
+                <div className="flex items-end gap-2">
+                  <div className="flex-1 min-w-0">
+                    <label
+                      htmlFor="editor-group"
+                      className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                    >
+                      Grup hidangan (opsional)
+                    </label>
+                    <input
+                      id="editor-group"
+                      type="text"
+                      maxLength={80}
+                      value={editor.group}
+                      onChange={(e) => setEditor({ ...editor, group: e.target.value })}
+                      placeholder="Contoh: Siomay Bandung"
+                      className="w-full min-h-[44px] border border-neutral-400 dark:border-neutral-600 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                    />
+                  </div>
+                  {editor.mode === 'edit' && editor.log?.group && (
                     <button
                       type="button"
                       onClick={async () => {
@@ -1925,8 +2399,8 @@ export function TodayView({
                     >
                       Lepaskan
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {editorWarnings.length > 0 && (
                   <div className="border border-neutral-950 dark:border-neutral-300 bg-neutral-100 dark:bg-[#0d110f] p-3 text-xs text-neutral-900 dark:text-neutral-100 flex flex-col gap-1">
@@ -1943,7 +2417,7 @@ export function TodayView({
 
             {editor.mode === 'edit' && editor.log && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handleSaveAsFavorite}
@@ -1951,6 +2425,22 @@ export function TodayView({
                   >
                     <Star className="w-4 h-4" />
                     Simpan favorit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editor.log) return;
+                      openMoveModal(
+                        editor.log.name,
+                        [editor.log],
+                        editor.log.meal,
+                        !!editor.log.groupId
+                      );
+                    }}
+                    className="min-h-[44px] px-3 border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-1.5"
+                  >
+                    <ArrowRightLeft className="w-4 h-4" />
+                    Pindahkan
                   </button>
                   {editor.editTab === 'portion' && editor.log.groupId && (
                     <button
@@ -2013,6 +2503,103 @@ export function TodayView({
               </div>
             </div>
           </form>
+        </div>
+      )}
+      {/* Panel Bawah Import AI */}
+      {importOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/50 p-0 md:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="import-ai-panel-title"
+          onClick={closeImportPanel}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-2xl bg-white dark:bg-[#151b18] border-t-4 border-neutral-950 dark:border-neutral-200 md:border-2 p-5 pb-safe max-h-[92dvh] overflow-y-auto flex flex-col gap-4"
+          >
+            <div className="flex items-center justify-between gap-3 border-b-2 border-neutral-950 dark:border-neutral-200 pb-3">
+              <h2
+                id="import-ai-panel-title"
+                className="text-lg font-black text-neutral-950 dark:text-neutral-50 truncate"
+              >
+                Import AI
+              </h2>
+              <button
+                type="button"
+                onClick={closeImportPanel}
+                aria-label="Tutup"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-neutral-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <ImportView
+              embedded
+              defaultDate={selectedDate}
+              sharedImport={sharedImport}
+              onManualCopy={onManualCopy}
+              onSavedNavigate={(savedDate, savedMeal, savedCount) => {
+                onDateChange(savedDate);
+                closeImportPanel();
+                const mealLabel = savedMeal ? MEAL_LABELS[savedMeal] : '';
+                const countLabel = savedCount ? `${savedCount} item ` : '';
+                setStatusNotice(
+                  `${countLabel}disimpan ke ${mealLabel ? `${mealLabel} · ` : ''}${fmtDateShort(savedDate)} (${savedDate}).`
+                );
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {/* Dialog Konfirmasi Favorit */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end md:items-center justify-center bg-black/50 p-0 md:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+          onClick={() => setConfirmDialog(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-sm bg-white dark:bg-[#151b18] border-t-4 border-neutral-950 dark:border-neutral-200 md:border-2 p-5 pb-safe flex flex-col gap-4"
+          >
+            <h2
+              id="confirm-dialog-title"
+              className="text-lg font-black text-neutral-950 dark:text-neutral-50 border-b-2 border-neutral-950 dark:border-neutral-200 pb-2"
+            >
+              {confirmDialog.title}
+            </h2>
+            <p className="text-sm text-neutral-800 dark:text-neutral-200 leading-relaxed">
+              {confirmDialog.message}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="min-h-[44px] px-4 border border-neutral-400 dark:border-neutral-600 text-sm font-bold text-neutral-900 dark:text-neutral-100"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+                className={`min-h-[44px] px-5 text-sm font-bold ${
+                  confirmDialog.danger
+                    ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                    : 'bg-[#15803d] hover:bg-[#166534] text-white'
+                }`}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

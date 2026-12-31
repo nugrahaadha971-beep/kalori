@@ -6,13 +6,15 @@ import {
   Moon,
   Smartphone,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { db } from '../db';
 import { localDate, nutrition, targetFor, tdee, total } from '../lib';
-import { exportBackup, restoreBackup } from '../repo';
+import { deleteWeight, exportBackup, recordBackupNow, restoreBackup, saveWeight } from '../repo';
 import type { Macro } from '../types';
-import { dateRangeEndingAt, fmtDateShort, fmtGram, fmtKcal } from '../ui';
+import { dateRangeEndingAt, fmtDateShort, fmtGram, fmtKcal, shiftDate } from '../ui';
+import { useBackClose } from '../useBackStack';
 import { usePWAInstall } from '../usePWAInstall';
 
 interface HistoryViewProps {
@@ -32,11 +34,12 @@ const ACTIVITY_OPTIONS = [
 interface RestorePreview {
   text: string;
   fileName: string;
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3 | 4;
   foodLogs: number;
   dailyTargets: number;
   importHistory: number;
   favorites: number;
+  weights: number;
 }
 
 export function HistoryView({
@@ -49,9 +52,17 @@ export function HistoryView({
   const allTargets = useLiveQuery(() => db.dailyTargets.toArray(), []);
   const importCount = useLiveQuery(() => db.importHistory.count(), []);
   const favoriteCount = useLiveQuery(() => db.favorites.count(), []);
+  const allWeights = useLiveQuery(() => db.weights.orderBy('date').toArray(), []);
 
   const [daysWindow, setDaysWindow] = useState<7 | 30>(7);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+
+  // Berat badan
+  const [weightWindow, setWeightWindow] = useState<30 | 90>(30);
+  const [weightDate, setWeightDate] = useState(() => localDate());
+  const [weightInput, setWeightInput] = useState('');
+  const [weightMsg, setWeightMsg] = useState<string | null>(null);
+  const [weightErr, setWeightErr] = useState<string | null>(null);
 
   // Target harian form
   const currentTarget = useMemo(
@@ -104,6 +115,9 @@ export function HistoryView({
   // PWA Install
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useBackClose(restorePreview !== null, () => setRestorePreview(null));
+  useBackClose(showIOSGuide, () => setShowIOSGuide(false));
 
   // Aggregate daily logs
   const chartData = useMemo(() => {
@@ -196,6 +210,31 @@ export function HistoryView({
     setTargetMsg(`Target disimpan dan berlaku mulai ${today}.`);
   };
 
+  const handleSaveWeight = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWeightMsg(null);
+    setWeightErr(null);
+    const val = Number(weightInput.trim().replace(',', '.'));
+    if (!Number.isFinite(val) || val < 20 || val > 400) {
+      setWeightErr('Berat badan harus berupa angka 20 sampai 400 kg.');
+      return;
+    }
+    try {
+      await saveWeight(val, weightDate || localDate());
+      setWeightMsg(`Berat ${fmtGram(val)} kg disimpan untuk ${weightDate}.`);
+      setWeightInput('');
+    } catch (err) {
+      setWeightErr(err instanceof Error ? err.message : 'Gagal menyimpan berat badan.');
+    }
+  };
+
+  const handleDeleteWeight = async (date: string) => {
+    setWeightErr(null);
+    setWeightMsg(null);
+    await deleteWeight(date);
+    setWeightMsg(`Catatan berat badan tanggal ${date} dihapus.`);
+  };
+
   const handleExport = async () => {
     setBackupErr(null);
     setBackupMsg(null);
@@ -209,6 +248,7 @@ export function HistoryView({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      recordBackupNow();
       setBackupMsg(`File backup pencatat-kalori-${today}.json berhasil diunduh.`);
     } catch (err) {
       setBackupErr(err instanceof Error ? err.message : 'Gagal membuat file backup.');
@@ -226,9 +266,12 @@ export function HistoryView({
       const parsed = JSON.parse(text) as Record<string, unknown>;
       if (
         parsed.app !== 'pencatat-kalori' ||
-        (parsed.schemaVersion !== 1 && parsed.schemaVersion !== 2)
+        (parsed.schemaVersion !== 1 &&
+          parsed.schemaVersion !== 2 &&
+          parsed.schemaVersion !== 3 &&
+          parsed.schemaVersion !== 4)
       ) {
-        setBackupErr('File bukan backup Pencatat Kalori versi 1 atau 2 yang valid.');
+        setBackupErr('File bukan backup Pencatat Kalori versi 1, 2, 3, atau 4 yang valid.');
         return;
       }
       setRestorePreview({
@@ -239,6 +282,7 @@ export function HistoryView({
         dailyTargets: Array.isArray(parsed.dailyTargets) ? parsed.dailyTargets.length : 0,
         importHistory: Array.isArray(parsed.importHistory) ? parsed.importHistory.length : 0,
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites.length : 0,
+        weights: Array.isArray(parsed.weights) ? parsed.weights.length : 0,
       });
       setRestoreMode('merge');
     } catch {
@@ -262,10 +306,13 @@ export function HistoryView({
       );
       setRestorePreview(null);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const isFriendly =
+        msg.startsWith('File backup') || msg.startsWith('Format file backup');
       setBackupErr(
-        err instanceof Error
-          ? `Restore dibatalkan (database tidak diubah): ${err.message}`
-          : 'Format backup tidak valid. Database tidak diubah.'
+        isFriendly
+          ? `Restore dibatalkan (database tidak diubah): ${msg}`
+          : 'Format backup tidak valid atau gagal diproses. Database tidak diubah.'
       );
     } finally {
       setRestoring(false);
@@ -302,6 +349,89 @@ export function HistoryView({
     }
     return d;
   }, [chartData, barStep]);
+
+  const weightChart = useMemo(() => {
+    const entries = allWeights ?? [];
+    const byDate = new Map(entries.map((w) => [w.date, w.kg]));
+    const dates = dateRangeEndingAt(today, weightWindow);
+    const points = dates.map((d) => {
+      const start7 = shiftDate(d, -6);
+      const in7 = entries.filter((w) => w.date >= start7 && w.date <= d);
+      const avg7 = in7.length > 0 ? in7.reduce((s, w) => s + w.kg, 0) / in7.length : null;
+      return {
+        date: d,
+        kg: byDate.get(d) ?? null,
+        avg7,
+      };
+    });
+
+    const recorded = points.filter((p) => p.kg !== null) as { date: string; kg: number; avg7: number | null }[];
+    const vals = [
+      ...recorded.map((p) => p.kg),
+      ...points.map((p) => p.avg7).filter((v): v is number => v !== null),
+    ];
+    const rawMin = vals.length ? Math.min(...vals) : 60;
+    const rawMax = vals.length ? Math.max(...vals) : 70;
+    const span = Math.max(2, rawMax - rawMin);
+    const yMin = Math.max(0, Math.floor((rawMin - span * 0.15) * 2) / 2);
+    const yMax = Math.ceil((rawMax + span * 0.15) * 2) / 2;
+    const yRange = Math.max(1, yMax - yMin);
+
+    const wSvgW = 560;
+    const wSvgH = 200;
+    const wPadL = 44;
+    const wPadR = 12;
+    const wPadT = 14;
+    const wPadB = 30;
+    const wPlotW = wSvgW - wPadL - wPadR;
+    const wPlotH = wSvgH - wPadT - wPadB;
+    const xAt = (i: number) =>
+      dates.length <= 1 ? wPadL + wPlotW / 2 : wPadL + (i / (dates.length - 1)) * wPlotW;
+    const yAt = (v: number) => wPadT + wPlotH - ((v - yMin) / yRange) * wPlotH;
+
+    const linePath = points
+      .map((p, i) => (p.kg !== null ? `${xAt(i).toFixed(1)},${yAt(p.kg).toFixed(1)}` : null))
+      .filter((s): s is string => s !== null);
+    const avgSegments: string[] = [];
+    let current = '';
+    points.forEach((p, i) => {
+      if (p.avg7 !== null) {
+        const cmd = current ? 'L' : 'M';
+        current += `${cmd} ${xAt(i).toFixed(1)} ${yAt(p.avg7).toFixed(1)} `;
+      } else if (current) {
+        avgSegments.push(current.trim());
+        current = '';
+      }
+    });
+    if (current) avgSegments.push(current.trim());
+
+    const recentInWindow = entries
+      .filter((w) => w.date >= dates[0] && w.date <= today)
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    const latest = entries.length ? entries[entries.length - 1] : null;
+    const latestAvg7 = points.length ? points[points.length - 1].avg7 : null;
+
+    return {
+      points,
+      recordedCount: recorded.length,
+      recentInWindow,
+      latest,
+      latestAvg7,
+      yMin,
+      yMax,
+      wSvgW,
+      wSvgH,
+      wPadL,
+      wPadR,
+      wPadT,
+      wPadB,
+      xAt,
+      yAt,
+      linePoints: linePath.join(' '),
+      avgSegments,
+    };
+  }, [allWeights, today, weightWindow]);
 
   const sortedTargets = useMemo(
     () =>
@@ -552,6 +682,229 @@ export function HistoryView({
           </div>
         </div>
 
+        {/* Berat Badan */}
+        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
+            <div>
+              <h2 className="text-xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
+                Berat Badan
+              </h2>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 tabular-nums">
+                {weightChart.latest
+                  ? `Terakhir ${fmtGram(weightChart.latest.kg)} kg (${fmtDateShort(weightChart.latest.date)})`
+                  : 'Belum ada catatan berat badan'}
+                {weightChart.latestAvg7 !== null
+                  ? ` · Rata-rata 7h ${fmtGram(weightChart.latestAvg7)} kg`
+                  : ''}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 border border-neutral-950 dark:border-neutral-300 shrink-0">
+              {([30, 90] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setWeightWindow(w)}
+                  className={`min-h-[44px] px-3 text-xs font-bold whitespace-nowrap ${
+                    weightWindow === w
+                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                      : 'text-neutral-800 dark:text-neutral-200'
+                  }`}
+                >
+                  {w} hari
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveWeight} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+            <div className="sm:col-span-5">
+              <label
+                htmlFor="weight-date"
+                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+              >
+                Tanggal
+              </label>
+              <input
+                id="weight-date"
+                type="date"
+                value={weightDate}
+                onChange={(e) => setWeightDate(e.target.value)}
+                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <label
+                htmlFor="weight-kg"
+                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+              >
+                Berat (kg)
+              </label>
+              <input
+                id="weight-kg"
+                type="text"
+                inputMode="decimal"
+                placeholder="20–400"
+                value={weightInput}
+                onChange={(e) => setWeightInput(e.target.value)}
+                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="sm:col-span-3 min-h-[44px] px-3 bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold whitespace-nowrap"
+            >
+              Simpan
+            </button>
+          </form>
+
+          {weightErr && (
+            <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+              {weightErr}
+            </p>
+          )}
+          {weightMsg && (
+            <p className="text-xs font-bold text-[#15803d] dark:text-[#22c55e]" role="status">
+              {weightMsg}
+            </p>
+          )}
+
+          {weightChart.recordedCount > 0 ? (
+            <>
+              <div className="w-full overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${weightChart.wSvgW} ${weightChart.wSvgH}`}
+                  className="w-full h-auto block"
+                  role="img"
+                  aria-label={`Grafik berat badan ${weightWindow} hari terakhir`}
+                >
+                  {[0, 0.5, 1].map((frac) => {
+                    const val = weightChart.yMin + (weightChart.yMax - weightChart.yMin) * frac;
+                    const y = weightChart.yAt(val);
+                    return (
+                      <g key={frac}>
+                        <line
+                          x1={weightChart.wPadL}
+                          x2={weightChart.wSvgW - weightChart.wPadR}
+                          y1={y}
+                          y2={y}
+                          stroke="currentColor"
+                          className="text-neutral-200 dark:text-neutral-800"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={weightChart.wPadL - 6}
+                          y={y + 4}
+                          textAnchor="end"
+                          className="fill-neutral-500 dark:fill-neutral-400 text-[10px] tabular-nums"
+                        >
+                          {fmtGram(val)}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {weightChart.linePoints && (
+                    <polyline
+                      fill="none"
+                      stroke="currentColor"
+                      className="text-neutral-400 dark:text-neutral-600"
+                      strokeWidth="1.5"
+                      points={weightChart.linePoints}
+                    />
+                  )}
+
+                  {weightChart.avgSegments.map((d, idx) => (
+                    <path
+                      key={idx}
+                      d={d}
+                      fill="none"
+                      stroke="currentColor"
+                      className="text-[#15803d] dark:text-[#22c55e]"
+                      strokeWidth="2.5"
+                    />
+                  ))}
+
+                  {weightChart.points.map((pt, i) => {
+                    const showTick =
+                      i === 0 ||
+                      i === weightChart.points.length - 1 ||
+                      (weightWindow === 30 ? i % 7 === 0 : i % 15 === 0);
+                    return (
+                      <g key={pt.date}>
+                        {pt.kg !== null && (
+                          <circle
+                            cx={weightChart.xAt(i)}
+                            cy={weightChart.yAt(pt.kg)}
+                            r="3.5"
+                            className="fill-neutral-950 dark:fill-neutral-100"
+                          >
+                            <title>{`${pt.date}: ${fmtGram(pt.kg)} kg`}</title>
+                          </circle>
+                        )}
+                        {showTick && (
+                          <text
+                            x={weightChart.xAt(i)}
+                            y={weightChart.wSvgH - 8}
+                            textAnchor="middle"
+                            className="fill-neutral-500 dark:fill-neutral-400 text-[10px] tabular-nums"
+                          >
+                            {pt.date.slice(8)}/{pt.date.slice(5, 7)}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-neutral-950 dark:bg-neutral-100" />
+                  Berat harian
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t-[3px] border-[#15803d] dark:border-[#22c55e]" />
+                  Rata-rata 7 hari
+                </span>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              Belum ada data berat badan dalam {weightWindow} hari terakhir.
+            </p>
+          )}
+
+          {weightChart.recentInWindow.length > 0 && (
+            <div className="border-t border-neutral-300 dark:border-neutral-700 pt-2">
+              <div className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+                Catatan {weightWindow} hari terakhir
+              </div>
+              <ul className="max-h-52 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800 text-xs tabular-nums">
+                {weightChart.recentInWindow.map((w) => (
+                  <li key={w.date} className="flex items-center justify-between gap-2 py-1">
+                    <span className="text-neutral-600 dark:text-neutral-400">
+                      {fmtDateShort(w.date)} ({w.date})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm text-neutral-950 dark:text-neutral-100">
+                        {fmtGram(w.kg)} kg
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteWeight(w.date)}
+                        aria-label={`Hapus berat badan ${w.date}`}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
         {/* Backup & Restore */}
         <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
           <div className="border-b-2 border-neutral-950 dark:border-neutral-200 pb-2">
@@ -609,8 +962,13 @@ export function HistoryView({
                 </div>
                 <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-1 tabular-nums">
                   Versi {restorePreview.schemaVersion} · {restorePreview.foodLogs} catatan makanan · {restorePreview.dailyTargets} target · {restorePreview.importHistory} riwayat impor
-                  {restorePreview.schemaVersion === 2
+                  {restorePreview.schemaVersion === 2 ||
+                  restorePreview.schemaVersion === 3 ||
+                  restorePreview.schemaVersion === 4
                     ? ` · ${restorePreview.favorites} favorit`
+                    : ''}
+                  {restorePreview.schemaVersion === 4
+                    ? ` · ${restorePreview.weights} berat badan`
                     : ''}
                 </p>
               </div>

@@ -1,11 +1,12 @@
 import Dexie, { type Table } from 'dexie';
-import type { FoodLog, DailyTarget, ImportRecord, FavoriteFood } from './types';
+import type { FoodLog, DailyTarget, ImportRecord, FavoriteFood, WeightEntry } from './types';
 
 class AppDB extends Dexie {
   foodLogs!: Table<FoodLog, string>;
   dailyTargets!: Table<DailyTarget, string>;
   importHistory!: Table<ImportRecord, string>;
   favorites!: Table<FavoriteFood, string>;
+  weights!: Table<WeightEntry, string>;
   constructor() {
     super('pencatat-kalori');
     this.version(1).stores({
@@ -18,6 +19,13 @@ class AppDB extends Dexie {
       dailyTargets: 'effectiveFrom',
       importHistory: 'id, hash, importedAt',
       favorites: 'id, name',
+    });
+    this.version(3).stores({
+      foodLogs: 'id, date, importId, createdAt',
+      dailyTargets: 'effectiveFrom',
+      importHistory: 'id, hash, importedAt',
+      favorites: 'id, name',
+      weights: 'date',
     });
   }
 }

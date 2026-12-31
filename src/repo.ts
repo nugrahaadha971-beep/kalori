@@ -1,15 +1,148 @@
 import { z } from 'zod';
 import { db } from './db';
-import { dateSchema, hashPayload } from './lib';
-import type { Payload, Item, Meal, FoodLog, Macro, FavoriteFood } from './types';
+import { dateSchema, hashPayload, localDate } from './lib';
+import type { Payload, Item, Meal, FoodLog, Macro, FavoriteFood, FavoriteItem, WeightEntry } from './types';
+
+export const LAST_BACKUP_KEY = 'lastBackupAt';
+const BACKUP_SNOOZE_KEY = 'pk-backup-remind-after';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BACKUP_REMINDER_DAYS = 14;
+
+export function getLastBackupAt(): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_BACKUP_KEY);
+    if (!raw) return null;
+    const val = Number(raw);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordBackupNow(now = Date.now()): void {
+  try {
+    localStorage.setItem(LAST_BACKUP_KEY, String(now));
+    localStorage.removeItem(BACKUP_SNOOZE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function snoozeBackupReminder(now = Date.now()): void {
+  try {
+    localStorage.setItem(BACKUP_SNOOZE_KEY, String(now + DAY_MS));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function shouldShowBackupReminder(
+  oldestCreatedAt: number | null,
+  now = Date.now()
+): { show: boolean; daysSince: number | null; neverBackedUp: boolean } {
+  try {
+    const snoozeRaw = localStorage.getItem(BACKUP_SNOOZE_KEY);
+    const snoozeUntil = snoozeRaw ? Number(snoozeRaw) : 0;
+    if (Number.isFinite(snoozeUntil) && now < snoozeUntil) {
+      return { show: false, daysSince: null, neverBackedUp: false };
+    }
+  } catch {
+    // ignore
+  }
+
+  const last = getLastBackupAt();
+  if (last !== null) {
+    const days = Math.floor((now - last) / DAY_MS);
+    return {
+      show: now - last >= BACKUP_REMINDER_DAYS * DAY_MS,
+      daysSince: days,
+      neverBackedUp: false,
+    };
+  }
+
+  if (oldestCreatedAt !== null && Number.isFinite(oldestCreatedAt)) {
+    const days = Math.floor((now - oldestCreatedAt) / DAY_MS);
+    return {
+      show: now - oldestCreatedAt >= BACKUP_REMINDER_DAYS * DAY_MS,
+      daysSince: days,
+      neverBackedUp: true,
+    };
+  }
+
+  return { show: false, daysSince: null, neverBackedUp: true };
+}
 
 function normalizeGroupName(group?: string): string | undefined {
   const clean = group?.trim();
   return clean ? clean : undefined;
 }
 
-function groupKey(name: string): string {
+export function normalizeGroupKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+const groupKey = normalizeGroupKey;
+
+export function resolveGroupForLog(
+  sameDateMealLogs: FoodLog[],
+  rawGroup: string | undefined,
+  currentLog?: FoodLog,
+  makeId: () => string = () => crypto.randomUUID()
+): { group?: string; groupId?: string } {
+  const cleanGroup = normalizeGroupName(rawGroup);
+  if (!cleanGroup) {
+    return { group: undefined, groupId: undefined };
+  }
+  const targetKey = groupKey(cleanGroup);
+  if (
+    currentLog?.group &&
+    currentLog.groupId &&
+    groupKey(currentLog.group) === targetKey
+  ) {
+    return { group: cleanGroup, groupId: currentLog.groupId };
+  }
+  const match = sameDateMealLogs.find(
+    (l) =>
+      l.id !== currentLog?.id &&
+      l.group &&
+      l.groupId &&
+      groupKey(l.group) === targetKey
+  );
+  return {
+    group: cleanGroup,
+    groupId: match?.groupId ?? makeId(),
+  };
+}
+
+export function selectFavoritesForMerge(
+  existing: FavoriteFood[],
+  incoming: FavoriteFood[]
+): FavoriteFood[] {
+  const existingIds = new Set(existing.map((f) => f.id));
+  const existingNames = new Set(existing.map((f) => groupKey(f.name)));
+  const toAdd: FavoriteFood[] = [];
+  for (const fav of incoming) {
+    const key = groupKey(fav.name);
+    if (existingIds.has(fav.id) || existingNames.has(key)) continue;
+    existingIds.add(fav.id);
+    existingNames.add(key);
+    toAdd.push(fav);
+  }
+  return toAdd;
+}
+
+export function selectTargetsForMerge(
+  existing: { effectiveFrom: string }[],
+  incoming: { effectiveFrom: string; kcal: number; proteinG: number; carbsG: number; fatG: number }[]
+) {
+  const existingDates = new Set(existing.map((t) => t.effectiveFrom));
+  const toAdd: typeof incoming = [];
+  for (const t of incoming) {
+    if (existingDates.has(t.effectiveFrom)) continue;
+    existingDates.add(t.effectiveFrom);
+    toAdd.push(t);
+  }
+  return toAdd;
 }
 
 function newLog(item: Item, date: string, meal: Meal,
@@ -33,8 +166,30 @@ function newLog(item: Item, date: string, meal: Meal,
   };
 }
 
-export const addManual = (item: Item, date: string, meal: Meal) =>
-  db.foodLogs.add(newLog(item, date, meal, 'manual'));
+export async function addManual(item: Item, date: string, meal: Meal): Promise<string> {
+  const cleanGroup = normalizeGroupName(item.group);
+  if (cleanGroup && cleanGroup.length > 80) throw new Error('Nama grup maksimal 80 karakter');
+  let addedId = '';
+  await db.transaction('rw', db.foodLogs, async () => {
+    let groupId: string | undefined;
+    if (cleanGroup) {
+      const sameDateLogs = await db.foodLogs.where('date').equals(date).toArray();
+      const sameMealLogs = sameDateLogs.filter((l) => l.meal === meal);
+      groupId = resolveGroupForLog(sameMealLogs, cleanGroup).groupId;
+    }
+    const log = newLog(
+      { ...item, ...(cleanGroup ? { group: cleanGroup } : { group: undefined }) },
+      date,
+      meal,
+      'manual',
+      undefined,
+      groupId
+    );
+    addedId = log.id;
+    await db.foodLogs.add(log);
+  });
+  return addedId;
+}
 
 export const changeGrams = (id: string, grams: number) => {
   if (!(grams > 0 && Number.isFinite(grams))) throw new Error('Gramasi harus lebih dari 0');
@@ -46,21 +201,29 @@ export const updatePortion = (id: string, grams: number, meal: Meal) => {
   return db.foodLogs.update(id, { grams, meal, updatedAt: Date.now() });
 };
 
-export const correctLog = (id: string, item: Item, meal: Meal) => {
+export async function correctLog(id: string, item: Item, meal: Meal): Promise<void> {
   const { name, grams, kcal, p, c, f } = item;
   if (!(grams > 0) || [grams, kcal, p, c, f].some(n => !Number.isFinite(n) || n < 0))
     throw new Error('Angka tidak valid');
   const cleanGroup = normalizeGroupName(item.group);
   if (cleanGroup && cleanGroup.length > 80) throw new Error('Nama grup maksimal 80 karakter');
-  return db.foodLogs.update(id, {
-    name,
-    meal,
-    grams,
-    base: { grams, kcal, p, c, f },
-    ...(cleanGroup ? { group: cleanGroup } : { group: undefined, groupId: undefined }),
-    updatedAt: Date.now(),
+  await db.transaction('rw', db.foodLogs, async () => {
+    const current = await db.foodLogs.get(id);
+    if (!current) throw new Error('Catatan tidak ditemukan');
+    const sameDateLogs = await db.foodLogs.where('date').equals(current.date).toArray();
+    const sameMealLogs = sameDateLogs.filter((l) => l.meal === meal);
+    const resolved = resolveGroupForLog(sameMealLogs, cleanGroup, current);
+    await db.foodLogs.update(id, {
+      name,
+      meal,
+      grams,
+      base: { grams, kcal, p, c, f },
+      group: resolved.group,
+      groupId: resolved.groupId,
+      updatedAt: Date.now(),
+    });
   });
-};
+}
 
 export const ungroupLog = (id: string) =>
   db.foodLogs.update(id, { group: undefined, groupId: undefined, updatedAt: Date.now() });
@@ -114,7 +277,8 @@ export async function scaleGroup(
 
 export async function saveFavorite(
   name: string,
-  base: Macro & { grams: number }
+  base: Macro & { grams: number },
+  items?: FavoriteItem[]
 ): Promise<string> {
   const cleanName = name.trim();
   if (!cleanName) throw new Error('Nama favorit tidak boleh kosong');
@@ -122,6 +286,23 @@ export async function saveFavorite(
   const { grams, kcal, p, c, f } = base;
   if (!(grams > 0) || [grams, kcal, p, c, f].some(v => !Number.isFinite(v) || v < 0))
     throw new Error('Angka gizi tidak valid');
+
+  let cleanItems: FavoriteItem[] | undefined;
+  if (items !== undefined) {
+    if (!items.length) throw new Error('Grup favorit minimal memiliki 1 komponen');
+    cleanItems = items.map(it => {
+      const itName = it.name.trim();
+      if (!itName) throw new Error('Nama komponen favorit tidak boleh kosong');
+      if (itName.length > 80) throw new Error('Nama komponen favorit maksimal 80 karakter');
+      const b = it.base;
+      if (!(b.grams > 0) || [b.grams, b.kcal, b.p, b.c, b.f].some(v => !Number.isFinite(v) || v < 0))
+        throw new Error('Angka gizi komponen tidak valid');
+      return {
+        name: itName,
+        base: { grams: b.grams, kcal: b.kcal, p: b.p, c: b.c, f: b.f },
+      };
+    });
+  }
 
   const key = groupKey(cleanName);
   const existing = (await db.favorites.toArray()).find(
@@ -132,21 +313,47 @@ export async function saveFavorite(
     id,
     name: cleanName,
     base: { grams, kcal, p, c, f },
+    ...(cleanItems ? { items: cleanItems } : {}),
   });
   return id;
 }
 
 export const deleteFavorite = (id: string) => db.favorites.delete(id);
 
-export const addFromFavorite = (
+export async function addFromFavorite(
   fav: FavoriteFood,
   grams: number,
   date: string,
   meal: Meal
-) => {
+): Promise<void> {
   if (!(grams > 0 && Number.isFinite(grams))) throw new Error('Gramasi harus lebih dari 0');
   const now = Date.now();
-  return db.foodLogs.add({
+
+  if (fav.items && fav.items.length > 0) {
+    if (!(fav.base.grams > 0 && Number.isFinite(fav.base.grams)))
+      throw new Error('Gramasi acuan favorit tidak valid');
+    const ratio = grams / fav.base.grams;
+    const gid = crypto.randomUUID();
+    const logs: FoodLog[] = fav.items.map((comp, idx) => ({
+      id: crypto.randomUUID(),
+      date,
+      meal,
+      name: comp.name,
+      grams: comp.base.grams * ratio,
+      base: { ...comp.base },
+      source: 'manual',
+      group: fav.name,
+      groupId: gid,
+      createdAt: now + idx,
+      updatedAt: now + idx,
+    }));
+    await db.transaction('rw', db.foodLogs, async () => {
+      await db.foodLogs.bulkAdd(logs);
+    });
+    return;
+  }
+
+  await db.foodLogs.add({
     id: crypto.randomUUID(),
     date,
     meal,
@@ -157,7 +364,44 @@ export const addFromFavorite = (
     createdAt: now,
     updatedAt: now,
   });
-};
+}
+
+export async function moveLogs(
+  logs: FoodLog[],
+  targetDate: string,
+  targetMeal: Meal,
+  options?: { detachGroup?: boolean }
+): Promise<void> {
+  if (!logs.length) throw new Error('Pilih minimal satu item');
+  dateSchema.parse(targetDate);
+  const now = Date.now();
+  await db.transaction('rw', db.foodLogs, async () => {
+    await Promise.all(
+      logs.map(l =>
+        db.foodLogs.update(l.id, {
+          date: targetDate,
+          meal: targetMeal,
+          updatedAt: now,
+          ...(options?.detachGroup ? { group: undefined, groupId: undefined } : {}),
+        })
+      )
+    );
+  });
+}
+
+export async function saveWeight(kg: number, date = localDate()): Promise<void> {
+  dateSchema.parse(date);
+  if (!(Number.isFinite(kg) && kg >= 20 && kg <= 400)) {
+    throw new Error('Berat badan harus antara 20 sampai 400 kg');
+  }
+  await db.weights.put({
+    date,
+    kg: Math.round(kg * 100) / 100,
+    updatedAt: Date.now(),
+  });
+}
+
+export const deleteWeight = (date: string) => db.weights.delete(date);
 
 export const copyLogsToDate = (
   logs: FoodLog[],
@@ -246,6 +490,24 @@ const backupBaseFields = {
   importHistory: z.array(z.object({ id: z.string(), hash: z.string(), importedAt: n, raw: z.string() })),
 };
 
+const favoriteItemSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  base: baseSchema,
+});
+
+const favoriteSchemaV3 = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(80),
+  base: baseSchema,
+  items: z.array(favoriteItemSchema).min(1).optional(),
+});
+
+const weightSchema = z.object({
+  date: dateSchema,
+  kg: z.number().finite().min(20).max(400),
+  updatedAt: n,
+});
+
 const backupSchema = z.discriminatedUnion('schemaVersion', [
   z.object({
     ...backupBaseFields,
@@ -260,37 +522,87 @@ const backupSchema = z.discriminatedUnion('schemaVersion', [
       base: baseSchema,
     })),
   }),
+  z.object({
+    ...backupBaseFields,
+    schemaVersion: z.literal(3),
+    favorites: z.array(favoriteSchemaV3),
+  }),
+  z.object({
+    ...backupBaseFields,
+    schemaVersion: z.literal(4),
+    favorites: z.array(favoriteSchemaV3),
+    weights: z.array(weightSchema),
+  }),
 ]);
 
 export async function exportBackup(): Promise<Blob> {
   const data = {
-    app: 'pencatat-kalori', schemaVersion: 2, exportedAt: new Date().toISOString(),
+    app: 'pencatat-kalori', schemaVersion: 4, exportedAt: new Date().toISOString(),
     foodLogs: await db.foodLogs.toArray(),
     dailyTargets: await db.dailyTargets.toArray(),
     importHistory: await db.importHistory.toArray(),
     favorites: await db.favorites.toArray(),
+    weights: await db.weights.toArray(),
   };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
 
 export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
-  const data = backupSchema.parse(JSON.parse(text)); // gagal = database tidak disentuh
-  await db.transaction('rw', db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, async () => {
-    if (mode === 'replace') {
-      await Promise.all([
-        db.foodLogs.clear(),
-        db.dailyTargets.clear(),
-        db.importHistory.clear(),
-        db.favorites.clear(),
-      ]);
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(text);
+  } catch {
+    throw new Error('File backup rusak atau bukan format JSON yang valid.');
+  }
+  const parsed = backupSchema.safeParse(rawJson); // gagal = database tidak disentuh
+  if (!parsed.success) {
+    throw new Error('Format file backup tidak sesuai dengan Pencatat Kalori (versi 1–4).');
+  }
+  const data = parsed.data;
+  await db.transaction(
+    'rw',
+    [db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, db.weights],
+    async () => {
+      if (mode === 'replace') {
+        await Promise.all([
+          db.foodLogs.clear(),
+          db.dailyTargets.clear(),
+          db.importHistory.clear(),
+          db.favorites.clear(),
+          db.weights.clear(),
+        ]);
+      }
+      const logs = data.foodLogs as FoodLog[];
+      const old = await db.foodLogs.bulkGet(logs.map(l => l.id));
+      await db.foodLogs.bulkPut(logs.filter((l, i) => !old[i] || l.updatedAt > old[i]!.updatedAt));
+      if (mode === 'replace') {
+        await db.dailyTargets.bulkPut(data.dailyTargets as never);
+      } else {
+        const existingTargets = await db.dailyTargets.toArray();
+        const targetsToAdd = selectTargetsForMerge(existingTargets, data.dailyTargets);
+        if (targetsToAdd.length > 0) {
+          await db.dailyTargets.bulkPut(targetsToAdd as never);
+        }
+      }
+      await db.importHistory.bulkPut(data.importHistory as never);
+      if (data.schemaVersion === 2 || data.schemaVersion === 3 || data.schemaVersion === 4) {
+        if (mode === 'replace') {
+          await db.favorites.bulkPut(data.favorites as FavoriteFood[]);
+        } else {
+          const existingFavs = await db.favorites.toArray();
+          const favsToAdd = selectFavoritesForMerge(existingFavs, data.favorites as FavoriteFood[]);
+          if (favsToAdd.length > 0) {
+            await db.favorites.bulkPut(favsToAdd);
+          }
+        }
+      }
+      if (data.schemaVersion === 4) {
+        const incoming = data.weights as WeightEntry[];
+        const oldWeights = await db.weights.bulkGet(incoming.map(w => w.date));
+        await db.weights.bulkPut(
+          incoming.filter((w, i) => !oldWeights[i] || w.updatedAt > oldWeights[i]!.updatedAt)
+        );
+      }
     }
-    const logs = data.foodLogs as FoodLog[];
-    const old = await db.foodLogs.bulkGet(logs.map(l => l.id));
-    await db.foodLogs.bulkPut(logs.filter((l, i) => !old[i] || l.updatedAt > old[i]!.updatedAt));
-    await db.dailyTargets.bulkPut(data.dailyTargets as never);
-    await db.importHistory.bulkPut(data.importHistory as never);
-    if (data.schemaVersion === 2) {
-      await db.favorites.bulkPut(data.favorites as FavoriteFood[]);
-    }
-  });
+  );
 }

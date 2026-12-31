@@ -6,8 +6,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const repoName = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const base =
+    process.env.GITHUB_ACTIONS && repoName && !repoName.endsWith('.github.io')
+      ? `/${repoName}/`
+      : '/';
+
   return {
-    base: process.env.GITHUB_ACTIONS ? '/NAMA-REPO/' : '/',
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -15,7 +21,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'Pencatat Kalori',
           short_name: 'Kalori',
           description: 'Aplikasi PWA pencatat kalori dan makronutrisi harian local-first tanpa koneksi server.',
@@ -36,19 +42,19 @@ export default defineConfig(() => {
           },
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

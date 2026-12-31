@@ -2,5 +2,5 @@
   "name": "Pencatat Kalori",
   "description": "Aplikasi PWA pencatat kalori dan makronutrisi harian local-first tanpa koneksi server.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

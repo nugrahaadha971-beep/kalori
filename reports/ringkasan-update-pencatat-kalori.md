@@ -1,107 +1,100 @@
 # Ringkasan Update — Pencatat Kalori
 
-Tanggal ringkasan: 2026-12-30  
+Tanggal ringkasan: 2026-12-31  
 Arsitektur: PWA *local-first* (React + TypeScript + Vite + Tailwind CSS v4 + Dexie.js + Zod 3 + `vite-plugin-pwa`)  
-Prinsip utama: **tanpa API AI, tanpa API key, tanpa backend, dan tanpa permintaan jaringan** (seluruh data tersimpan lokal di IndexedDB browser).
+Prinsip utama: **tanpa API AI, tanpa API key, tanpa backend, dan tanpa permintaan jaringan otomatis** (seluruh data tersimpan lokal di IndexedDB browser; tautan keluar hanya terbuka bila pengguna menekan tombol **Salin & buka AI**).
 
 ---
 
 ## 1. Pembangunan Awal (Tahap 1)
 
-- Menyalin modul inti sesuai spesifikasi: `src/types.ts`, `src/db.ts`, `src/lib.ts`, `src/repo.ts` (tanpa data contoh di database).
-- Membuat 3 layar dengan navigasi bawah (`min-h-[44px]`, 1 kolom di ponsel, 2 kolom mulai 768 px, mode terang/gelap, gaya label gizi dengan `tabular-nums`, aksen tunggal hijau daun `#15803d`, tanpa gradasi):
-  - **Hari Ini (`src/components/TodayView.tsx`)**: pemilih tanggal (`localDate()`), sisa kalori & progres makro terhadap `targetFor()`, daftar per waktu makan dengan subtotal, edit porsi (lossless terhadap `base`), koreksi gizi (`correctLog`), hapus dengan **Urungkan**, dan tambah manual.
-  - **Import AI (`src/components/ImportView.tsx`)**: salin prompt (`buildPrompt`) dengan fallback salin manual (`ManualCopyDialog`), simpan draf di `localStorage`, parse JSON (`parseCode`), tampilkan semua error + tombol **Salin pesan perbaikan**, preview dengan centang/edit item + `warnings()`, cek duplikat (`isDuplicate`) dengan konfirmasi **Simpan lagi**, dan simpan via `saveImport`.
-  - **Riwayat & Pengaturan (`src/components/HistoryView.tsx`)**: grafik batang SVG 7/30 hari dengan garis target, rata-rata hanya dari hari tercatat, form target harian (`effectiveFrom` = hari ini), kalkulator `tdee()`, export & restore JSON (mode **Gabung** / **Ganti semua** dengan konfirmasi), pengatur tema, dan tombol pasang PWA.
-- Konfigurasi PWA & offline: `vite.config.ts`, `tsconfig.json`, `index.html`, `src/main.tsx` (`registerSW({ immediate: true })`), `navigator.storage.persist()` saat aplikasi dibuka, serta aset ikon di `public/` (`icon.svg`, `apple-touch-icon.png`, `pwa-192x192.png`, `pwa-512x512.png`, `pwa-maskable-512x512.png`).
+- Modul inti: `src/types.ts`, `src/db.ts`, `src/lib.ts`, `src/repo.ts` (tanpa data contoh di database).
+- Desain responsif (`min-h-[44px]`, 1 kolom di ponsel, 2 kolom mulai 768 px, mode terang/gelap, angka `tabular-nums`, aksen hijau `#15803d`).
+- **Hari Ini (`src/components/TodayView.tsx`)**: pemilih tanggal (`localDate()`), ringkasan sisa kalori & progres makro terhadap `targetFor()`, daftar per waktu makan dengan subtotal, edit porsi (lossless terhadap `base`), koreksi gizi (`correctLog`), hapus dengan **Urungkan**, dan tambah manual.
+- **Riwayat & Pengaturan (`src/components/HistoryView.tsx`)**: grafik batang SVG 7/30 hari dengan garis target, rata-rata hanya dari hari tercatat, form target harian (`effectiveFrom` = hari ini), kalkulator `tdee()`, export & restore JSON (mode **Gabung** / **Ganti semua** dengan pratinjau), pengatur tema, dan tombol pasang PWA.
+- Konfigurasi PWA & offline: `vite.config.ts`, `tsconfig.json`, `index.html`, `src/main.tsx` (`registerSW({ immediate: true })`), `navigator.storage.persist()`, dan 5 ikon PWA di `public/`.
 
 ---
 
-## 2. Audit Kode (Tahap 2 — Langkah 0)
+## 2. Pengelompokan Makanan, Favorit & Ulangi Menu (Tahap 2)
 
-- Dipastikan **tidak ada** impor `@google/genai`, `fetch()`, `XMLHttpRequest`, `WebSocket`, `EventSource`, maupun URL eksternal/font online.
-- Seluruh fungsi inti (`parseCode`, `hashPayload`, `saveImport`, `exportBackup`, `restoreBackup`) aktif sesuai rancangan.
-- Seluruh tanggal catatan memakai `localDate()`; `toISOString()` hanya dipakai untuk metadata `exportedAt` di file backup.
-- Perbaikan minor yang ditindaklanjuti pada tahap berikutnya:
-  - `toNum` di `ImportView.tsx`: string kosong `""` kini menghasilkan `NaN` (bukan `0`).
-  - `TodayView.tsx`: pengubahan `grams` + `meal` bersamaan memakai satu operasi atomik `updatePortion`.
-  - `HistoryView.tsx`: prefill target dipindah dari render body ke `useEffect`.
-
----
-
-## 3. Makanan Favorit & Backup v2 (Tahap 2 — Langkah 1)
-
-- **`src/types.ts`**: menambah interface `FavoriteFood` (`id`, `name`, `base`).
-- **`src/db.ts`**: mempertahankan `version(1)` secara utuh dan menambah `version(2)` dengan tabel `favorites: 'id, name'` (data lama bermigrasi otomatis tanpa dihapus).
-- **`src/repo.ts`**:
-  - Menambah `saveFavorite`, `deleteFavorite`, `addFromFavorite` (disimpan ke log sebagai `source: 'manual'`, tanpa `importId`, tetap menyimpan `base` agar perubahan gramasi lossless), dan `updatePortion`.
-  - Menaikkan `exportBackup()` ke `schemaVersion: 2` beserta array `favorites`.
-  - Memperbarui `backupSchema` menjadi discriminated union agar mendukung restore **`schemaVersion: 1`** maupun **`schemaVersion: 2`**. Mode **Ganti semua** (`replace`) ikut mengosongkan tabel `favorites`.
-- **`src/components/TodayView.tsx`**: tombol **Simpan favorit** di modal edit item, serta tab **Manual / Dari Favorit** di modal tambah makanan (pencarian favorit, atur gramasi dengan pratinjau proporsional, pilih waktu makan, hapus favorit).
-- **`src/components/HistoryView.tsx`**: mendukung pratinjau dan restore file backup v1 & v2 serta menampilkan jumlah favorit.
+- **Pengelompokan makanan:**
+  - `Item.group`, `FoodLog.group`, dan `FoodLog.groupId` opsional.
+  - `payloadSchema` memvalidasi `group` (1–80 karakter) dan `buildPrompt` meminta komponen hidangan dirinci terpisah dengan `group` sama.
+  - `saveImport`, `groupLogs`, `ungroupLog`, dan `scaleGroup` menjaga konsistensi `groupId` dalam transaksi Dexie.
+  - Tampilan lipat per grup di **Hari Ini** dan **Preview Import**, modal **Ubah porsi grup** (preset `0,5×`–`2×`, reset ke acuan awal, ganti nama grup), serta tombol **Gabungkan** untuk data lama.
+- **Makanan favorit (`version(2)`):**
+  - Tabel `favorites: 'id, name'` (migrasi non-destruktif dari `version(1)`).
+  - Simpan, hapus, dan tambah dari favorit (tetap menyimpan `base` agar perubahan gramasi lossless).
+- **Ulangi menu:**
+  - `copyLogsToDate(logs, targetDate, targetMeal)` dengan modal pratinjau centang sebelum menyalin dari hari sebelumnya, lengkap dengan pemetaan `groupId` baru.
+- **Share Target:**
+  - Manifest `share_target` (`action: './'`, `method: 'GET'`, params `title`, `text`, `url`) + konfigurasi Workbox `ignoreURLParametersMatching`.
+  - Menerima teks berbagi, membersihkan parameter URL, menyimpan ke draf, dan membuka pratinjau tanpa menyimpan otomatis.
 
 ---
 
-## 4. Ulangi Menu (Tahap 2 — Langkah 2)
+## 3. Pengembangan Tahap 3
 
-- **`src/repo.ts`**: menambah `copyLogsToDate(logs, targetDate, targetMeal)` yang membuat catatan baru dengan `id` baru, `source: 'manual'`, tanpa `importId`, dan menyalin `base` secara utuh.
-- **`src/components/TodayView.tsx`**:
-  - Tombol **Salin dari kemarin** muncul di header waktu makan bila hari sebelumnya memiliki item pada waktu makan tersebut.
-  - Menampilkan modal pratinjau berisi centang sebelum menyimpan.
-  - Menampilkan peringatan jika waktu makan tujuan sudah berisi item.
-
----
-
-## 5. Bagikan ke Aplikasi / Share Target (Tahap 2 — Langkah 3)
-
-- **`vite.config.ts`**:
-  - Menambah `share_target` di manifest (`action: '/'`, `method: 'GET'`, `params: { title, text, url }`).
-  - Menambah `navigateFallbackAllowlist: [/^\//]` dan `ignoreURLParametersMatching: [/^title$/, /^text$/, /^url$/]` pada Workbox agar tetap terbuka ke `/index.html` saat offline.
-- **`src/App.tsx`**: menangkap parameter `title`, `text`, `url` saat dibuka dari menu berbagi, menggabungkan `text` dan `url` (fallback `title`), menyimpan ke draf Import (`pk-import-draft`), berpindah ke tab **Import AI**, lalu membersihkan query string dengan `history.replaceState`.
-- **`src/components/ImportView.tsx`**: otomatis menjalankan pratinjau saat menerima teks berbagi **tanpa menyimpan otomatis**, disertai pemberitahuan untuk memeriksa sebelum menyimpan.
+- **Favorit Grup:**
+  - `FavoriteFood` mendukung item grup opsional (`items?: FavoriteItem[]`), sehingga satu hidangan multi-komponen bisa disimpan sebagai favorit lalu ditambahkan kembali sekaligus dalam satu grup baru.
+- **Pengingat Backup 14 Hari:**
+  - Melacak `lastBackupAt` di `localStorage` dengan banner pengingat bila belum pernah backup (≥ 14 hari sejak catatan pertama) atau sudah ≥ 14 hari sejak backup terakhir, lengkap dengan tombol tunda 1 hari (`snoozeBackupReminder`).
+- **Pindahkan Catatan (`moveLogs`):**
+  - Memindahkan satu item atau seluruh grup ke tanggal dan/atau waktu makan lain (mendukung **Urungkan** serta opsi melepas komponen tunggal dari grup).
+- **Pelacakan Berat Badan & Backup v4 (`version(3)`):**
+  - Tabel `weights: 'date'` di Dexie `version(3)` (validasi 20–400 kg).
+  - Grafik garis SVG 30/90 hari dengan garis rata-rata bergerak 7 hari di **Riwayat**.
+  - `exportBackup()` menghasilkan `schemaVersion: 4`, sementara `backupSchema` tetap menerima restore **`schemaVersion` 1, 2, 3, maupun 4**.
 
 ---
 
-## 6. Pengelompokan Makanan
+## 4. Perbaikan UX Import AI & Navigasi 2 Tab
 
-- **`src/types.ts`**: menambah `group?: string` pada `Item`, serta `group?: string` dan `groupId?: string` pada `FoodLog`.
-- **`src/lib.ts`**:
-  - Menambah validasi opsional `group` (1–80 karakter) di `payloadSchema` dengan normalisasi string kosong `""` menjadi `undefined`.
-  - Mempertahankan kompatibilitas mundur `hashPayload` untuk item tanpa `group`.
-  - Memperbarui `buildPrompt` dengan contoh `"group":""` dan aturan:
-    > "Jika saya menyebut satu hidangan (mis. siomay Bandung), tetap rinci komponennya sebagai item terpisah, dan isi group semua komponen dengan nama hidangan itu. Makanan tunggal tidak perlu group."
-- **`src/repo.ts`**:
-  - Mempertahankan `group` dan `groupId` pada `newLog`, `saveImport` (satu nama `group` dalam satu impor mendapat satu `groupId` bersama), `correctLog`, `copyLogsToDate` (memetakan `groupId` lama ke `groupId` baru), dan `backupSchema` (v1 & v2).
-  - Menambah `groupLogs`, `ungroupLog`, dan `scaleGroup` (skala proporsional semua komponen dalam satu transaksi Dexie, termasuk opsi ganti nama grup dan kembalikan ke `base.grams`).
-- **`src/components/TodayView.tsx`**:
-  - Item dengan `groupId` sama ditampilkan sebagai satu baris lipat (nama grup, jumlah komponen, total gram, kkal, P, K, L). Ketuk untuk membuka/menutup rincian; tiap komponen tetap dapat diedit, dilepas dari grup, atau dihapus.
-  - Modal **Ubah porsi grup**: atur total berat baru secara proporsional (plus preset `0,5×`, `0,75×`, `1×`, `1,5×`, `2×`, reset ke acuan awal, dan ubah nama grup).
-  - Hapus grup & item tunggal mendukung **Urungkan** multi-item.
-  - Tombol **Gabungkan** per waktu makan (bila berisi ≥ 2 item) untuk mengelompokkan data lama.
-- **`src/components/ImportView.tsx`**:
-  - Pratinjau impor otomatis dikelompokkan berdasarkan nama `group` dengan subtotal grup, centang satu grup sekaligus, dan kolom edit `group` opsional pada setiap item.
+- **Navigasi bawah 2 tab (`grid-cols-2`):** tab **Import AI** dipindahkan dari navigasi bawah; kini hanya tersisa **Hari Ini** dan **Riwayat**.
+- **Panel Import AI di Hari Ini:**
+  - Kartu ringkasan menampilkan 3 tombol sejajar sama lebar (**Tambah Manual**, **Import AI**, **Favorit**).
+  - Mengetuk **Import AI** membuka bottom-sheet berisi komponen `ImportView` yang sama dengan tanggal mengikuti tanggal aktif.
+  - Draf tetap tersimpan saat panel ditutup atau saat berpindah ke aplikasi AI; setelah disimpan, panel menutup dan menampilkan tanggal + waktu makan yang disimpan.
+  - Share Target otomatis membuka **Hari Ini** dengan panel **Import AI** terbuka dan pratinjau siap diperiksa (tanpa simpan otomatis).
+- **Aksi Prompt AI di `ImportView.tsx`:**
+  - Pilihan provider AI tersimpan di `localStorage` (`pk-ai-provider`): **Gemini**, **ChatGPT**, **Claude**.
+  - Tombol **Salin & buka AI** (memanggil `navigator.clipboard.writeText` lalu langsung `window.open(..., '_blank', 'noopener')` tanpa `await`), tombol **Bagikan ke AI** (`navigator.share`, otomatis tersembunyi bila tidak didukung dan mengabaikan `AbortError`), tombol **Salin saja**, serta fallback `ManualCopyDialog` (`z-[60]`).
 
 ---
 
-## 7. Daftar File Proyek
+## 5. Perbaikan Hasil Audit (2026-12-31)
 
-- Konfigurasi & root: `index.html`, `metadata.json`, `package.json`, `tsconfig.json`, `vite.config.ts`
+Detail lengkap verifikasi tercatat di `reports/audit-perbaikan-2026-12-31.md`:
+
+- **GitHub Pages & Manifest (`vite.config.ts`):** `base` otomatis dari `GITHUB_REPOSITORY` (memakai `/<repo>/` di Actions kecuali `*.github.io`), `manifest.id = base`, serta ikon manifest memakai path relatif tanpa `/`.
+- **Logika grup saat tambah/edit (`src/repo.ts`, `src/components/TodayView.tsx`):** helper `normalizeGroupKey` dan `resolveGroupForLog` dalam transaksi `rw` (termasuk memangkas spasi & membersihkan `group`/`groupId` bila input kosong atau spasi saja), serta input `Grup hidangan (opsional)` pada modal tambah manual dan **Koreksi Gizi**.
+- **Pergantian hari otomatis (`src/App.tsx`):** berpindah otomatis ke tanggal baru saat aplikasi dibuka kembali melewati tengah malam bila sebelumnya berada di hari ini.
+- **Waktu makan bawaan Import AI (`src/components/ImportView.tsx`):** `defaultMealForHour()` memilih sarapan (04–10), makan siang (11–14), makan malam (17–20), atau camilan.
+- **Restore mode Gabung & pesan error ramah (`src/repo.ts`, `src/components/HistoryView.tsx`):** `selectFavoritesForMerge` & `selectTargetsForMerge` mencegah duplikasi favorit/target saat `merge`; validasi `JSON.parse` + `backupSchema.safeParse` menampilkan pesan error singkat berbahasa Indonesia.
+- **Tombol Kembali Android global (`src/useBackStack.ts`):** tumpukan overlay LIFO diterapkan pada seluruh panel/modal di `App.tsx`, `TodayView.tsx`, dan `HistoryView.tsx`.
+- **Konfirmasi favorit (`src/components/TodayView.tsx`):** dialog **"Timpa favorit?"** sebelum menimpa favorit dengan nama sama dan **"Hapus favorit?"** sebelum menghapus.
+- **Pembersihan repo & CI:** menghapus dependensi sisa (`@google/genai`, `dotenv`, `express`, `@types/express`), `.env.example`, dan `public/assets/aistudio/`; menyinkronkan `package-lock.json`; menambahkan `.aistudio/` ke `.gitignore`; menulis ulang `README.md` dalam bahasa Indonesia; menaikkan CI `.github/workflows/deploy.yml` ke **Node.js 22** dengan langkah `npm run lint`.
+
+---
+
+## 6. Struktur File Utama
+
+- Root & CI: `index.html`, `metadata.json`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `README.md`, `.gitignore`, `.github/workflows/deploy.yml`
 - Source (`src/`):
-  - `src/types.ts`, `src/db.ts`, `src/lib.ts`, `src/repo.ts`
-  - `src/App.tsx`, `src/main.tsx`, `src/index.css`, `src/ui.ts`, `src/usePWAInstall.ts`
-  - `src/components/TodayView.tsx`, `src/components/ImportView.tsx`, `src/components/HistoryView.tsx`, `src/components/ManualCopyDialog.tsx`
+  - Inti & utilitas: `src/types.ts`, `src/db.ts`, `src/lib.ts`, `src/repo.ts`, `src/ui.ts`, `src/useBackStack.ts`, `src/usePWAInstall.ts`, `src/index.css`, `src/main.tsx`, `src/App.tsx`
+  - Komponen: `src/components/TodayView.tsx`, `src/components/ImportView.tsx`, `src/components/HistoryView.tsx`, `src/components/ManualCopyDialog.tsx`
 - Aset PWA (`public/`): `icon.svg`, `apple-touch-icon.png`, `pwa-192x192.png`, `pwa-512x512.png`, `pwa-maskable-512x512.png`
+- Laporan (`reports/`): `reports/ringkasan-update-pencatat-kalori.md`, `reports/audit-perbaikan-2026-12-31.md`
 
 ---
 
-## 8. Verifikasi & Catatan Uji Produksi
+## 7. Status Verifikasi Terakhir (2026-12-31)
 
-- `tsc --noEmit`: **Lulus** (0 error).
-- `vite build`: **Lulus** (`dist/sw.js`, `dist/manifest.webmanifest`, dan seluruh aset ter-precache).
-- Pemeriksaan jaringan & AI: **Bersih** (tidak ada panggilan API atau jaringan).
-- Uji unit/runtime lokal: `parseCode` (teks pembuka, code fence, koma berlebih, `group` valid/kosong/>80 karakter), roundtrip gramasi 150 g → 100 g → 150 g, `targetFor`, `warnings`, `tdee`, `buildPrompt`, dan `hashPayload` seluruhnya **Lulus**.
-- Migrasi data: IndexedDB `version(1)` → `version(2)` bersifat non-destruktif; tidak ada perubahan indeks baru untuk `group`/`groupId`. Backup JSON v1 dan v2 sama-sama didukung.
-- **Yang perlu diuji manual pada hasil deploy HTTPS (Android):**
-  - Instalasi PWA dan pemakaian dalam mode pesawat.
-  - Berbagi teks JSON dari aplikasi lain ke **Pencatat Kalori** (`share_target`), baik online maupun offline.
-  - Export backup v2, hapus data, lalu restore kembali (mode Gabung dan Ganti semua) serta restore file backup v1 lama.
+- `npm run lint` (`tsc --noEmit`): **Exit 0** (0 error).
+- `npm run build` (lokal `base: '/'`): **Exit 0**.
+- `GITHUB_ACTIONS=true GITHUB_REPOSITORY=user/kalori npm run build`: **Exit 0** (`/kalori/` & ikon relatif terverifikasi di `dist/`).
+- `GITHUB_ACTIONS=true GITHUB_REPOSITORY=user/user.github.io npm run build`: **Exit 0** (`base: '/'`).
+- `npm install --package-lock-only` & `npm ci --dry-run`: **Exit 0** (`npm ci` penuh perlu terverifikasi di GitHub Actions/mesin lokal karena sandbox mengalami `esbuild EFAULT` pada percobaan sebelumnya).
+- Uji logika sementara (`resolveGroupForLog`, `selectFavoritesForMerge`, `selectTargetsForMerge`, `defaultMealForHour`): **Exit 0** (skrip sementara sudah dihapus).
+- Sisa uji manual di perangkat Android & hasil deploy HTTPS tercatat lengkap di `reports/audit-perbaikan-2026-12-31.md`.
