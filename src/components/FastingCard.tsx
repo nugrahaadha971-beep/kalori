@@ -5,19 +5,24 @@ import { db } from '../db';
 import {
   DEFAULT_FAST_PLAN,
   FAST_MAX_HOURS,
-  FAST_MIN_HOURS,
   FAST_PLAN_OPTIONS,
   clampCustomHours,
   combineLocalDateAndTime,
   computeFastStatus,
+  fastHoursToMs,
+  formatDurationHm,
   formatDurationHms,
   formatEatingWindow,
+  formatHoursMinutesCompact,
   formatLocalTime,
   formatPlanLabel,
   normalizePlanSetting,
   resolveFastHours,
+  splitFastHours,
+  toFastHoursDecimal,
   toLocalDateInput,
   toLocalTimeInput,
+  validateCustomHoursMinutes,
   validateFastRange,
 } from '../fasting';
 import {
@@ -56,15 +61,20 @@ export function FastingCard() {
 
   const [plan, setPlan] = useState<FastPlan>(DEFAULT_FAST_PLAN.plan);
   const [customHoursInput, setCustomHoursInput] = useState<string>(
-    String(DEFAULT_FAST_PLAN.customHours)
+    String(splitFastHours(DEFAULT_FAST_PLAN.customHours).hours)
+  );
+  const [customMinutesInput, setCustomMinutesInput] = useState<string>(
+    String(splitFastHours(DEFAULT_FAST_PLAN.customHours).minutes)
   );
   const [planHydrated, setPlanHydrated] = useState(false);
 
   // Sync saved plan from Dexie settings once loaded (and if updated elsewhere)
   useEffect(() => {
     if (planEntry === undefined && planHydrated) return;
+    const split = splitFastHours(savedPlan.customHours);
     setPlan(savedPlan.plan);
-    setCustomHoursInput(String(savedPlan.customHours));
+    setCustomHoursInput(String(split.hours));
+    setCustomMinutesInput(String(split.minutes));
     if (!planHydrated) setPlanHydrated(true);
   }, [savedPlan.plan, savedPlan.customHours, planEntry, planHydrated]);
 
@@ -108,10 +118,27 @@ export function FastingCard() {
     return () => window.clearTimeout(t);
   }, [statusMsg]);
 
-  const parsedCustomHours = useMemo(() => {
-    const num = Number(customHoursInput.trim().replace(',', '.'));
-    return Number.isFinite(num) ? Math.round(num) : NaN;
-  }, [customHoursInput]);
+  const parseIntStrict = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return NaN;
+    return Number(trimmed);
+  };
+
+  const parsedCustomHours = useMemo(() => parseIntStrict(customHoursInput), [customHoursInput]);
+  const parsedCustomMinutes = useMemo(() => {
+    if (customMinutesInput.trim() === '') return 0;
+    return parseIntStrict(customMinutesInput);
+  }, [customMinutesInput]);
+
+  const customValidationError = useMemo(
+    () => validateCustomHoursMinutes(parsedCustomHours, parsedCustomMinutes),
+    [parsedCustomHours, parsedCustomMinutes]
+  );
+
+  const parsedCustomDecimal = useMemo(() => {
+    if (customValidationError !== null) return NaN;
+    return toFastHoursDecimal(parsedCustomHours, parsedCustomMinutes);
+  }, [customValidationError, parsedCustomHours, parsedCustomMinutes]);
 
   const persistPlan = async (nextPlan: FastPlan, nextCustom: number) => {
     try {
@@ -124,19 +151,23 @@ export function FastingCard() {
   const handleSelectPlan = async (nextPlan: FastPlan) => {
     setErrorMsg(null);
     setPlan(nextPlan);
-    const customNum = Number.isFinite(parsedCustomHours)
-      ? clampCustomHours(parsedCustomHours)
+    const customNum = Number.isFinite(parsedCustomDecimal)
+      ? clampCustomHours(parsedCustomDecimal)
       : savedPlan.customHours;
-    setCustomHoursInput(String(customNum));
+    const split = splitFastHours(customNum);
+    setCustomHoursInput(String(split.hours));
+    setCustomMinutesInput(String(split.minutes));
     await persistPlan(nextPlan, customNum);
   };
 
-  const handleCustomHoursChange = (raw: string) => {
-    setCustomHoursInput(raw);
+  const handleCustomTimeChange = (rawHours: string, rawMinutes: string) => {
+    setCustomHoursInput(rawHours);
+    setCustomMinutesInput(rawMinutes);
     setErrorMsg(null);
-    const val = Number(raw.trim().replace(',', '.'));
-    if (Number.isFinite(val) && Math.round(val) >= FAST_MIN_HOURS && Math.round(val) <= FAST_MAX_HOURS) {
-      void persistPlan('custom', Math.round(val));
+    const h = parseIntStrict(rawHours);
+    const m = rawMinutes.trim() === '' ? 0 : parseIntStrict(rawMinutes);
+    if (validateCustomHoursMinutes(h, m) === null) {
+      void persistPlan('custom', toFastHoursDecimal(h, m));
     }
   };
 
@@ -148,18 +179,13 @@ export function FastingCard() {
       setErrorMsg('Masih ada puasa yang sedang berjalan. Akhiri dulu sebelum memulai yang baru.');
       return;
     }
-    if (
-      plan === 'custom' &&
-      (!Number.isFinite(parsedCustomHours) ||
-        parsedCustomHours < FAST_MIN_HOURS ||
-        parsedCustomHours > FAST_MAX_HOURS)
-    ) {
-      setErrorMsg(`Jam puasa "Atur sendiri" harus antara ${FAST_MIN_HOURS} sampai ${FAST_MAX_HOURS} jam.`);
+    if (plan === 'custom' && customValidationError !== null) {
+      setErrorMsg(customValidationError);
       return;
     }
     setBusy(true);
     try {
-      const hours = plan === 'custom' ? parsedCustomHours : resolveFastHours(plan);
+      const hours = plan === 'custom' ? parsedCustomDecimal : resolveFastHours(plan);
       await startFast(plan, hours, Date.now());
       await persistPlan(plan, plan === 'custom' ? hours : savedPlan.customHours);
       setNowTick(Date.now());
@@ -272,15 +298,15 @@ export function FastingCard() {
 
   const selectedHours =
     plan === 'custom'
-      ? Number.isFinite(parsedCustomHours)
-        ? clampCustomHours(parsedCustomHours)
+      ? Number.isFinite(parsedCustomDecimal)
+        ? clampCustomHours(parsedCustomDecimal)
         : savedPlan.customHours
       : resolveFastHours(plan);
 
   const estimatedEatWindow = useMemo(() => {
     const startRef = activeFast ? activeFast.startedAt : nowTick;
     const hoursRef = activeFast ? activeFast.fastHours : selectedHours;
-    return formatEatingWindow(startRef + hoursRef * 3600_000, nowTick);
+    return formatEatingWindow(startRef + fastHoursToMs(hoursRef), nowTick);
   }, [activeFast, nowTick, selectedHours]);
 
   return (
@@ -328,30 +354,49 @@ export function FastingCard() {
         </div>
 
         {plan === 'custom' && (
-          <div className="flex flex-wrap items-center gap-3 pt-0.5">
-            <label
-              htmlFor="fast-custom-hours"
-              className="text-xs font-semibold pk-text-secondary whitespace-nowrap"
-            >
-              Jam puasa (1–23):
-            </label>
-            <input
-              id="fast-custom-hours"
-              type="number"
-              min={FAST_MIN_HOURS}
-              max={FAST_MAX_HOURS}
-              step={1}
-              inputMode="numeric"
-              value={customHoursInput}
-              onChange={(e) => handleCustomHoursChange(e.target.value)}
-              className="w-24 min-h-[44px] pk-input px-3 text-sm font-bold tabular-nums"
-            />
-            <span className="text-xs pk-text-muted tabular-nums">
-              {Number.isFinite(parsedCustomHours) &&
-              parsedCustomHours >= FAST_MIN_HOURS &&
-              parsedCustomHours <= FAST_MAX_HOURS
-                ? `Jendela makan ${24 - parsedCustomHours} jam`
-                : 'Isi 1 sampai 23'}
+          <div className="flex flex-wrap items-end gap-2.5 pt-0.5">
+            <div>
+              <label
+                htmlFor="fast-custom-hours"
+                className="block text-xs font-semibold pk-text-secondary mb-1 whitespace-nowrap"
+              >
+                Jam (0–23)
+              </label>
+              <input
+                id="fast-custom-hours"
+                type="number"
+                min={0}
+                max={FAST_MAX_HOURS}
+                step={1}
+                inputMode="numeric"
+                value={customHoursInput}
+                onChange={(e) => handleCustomTimeChange(e.target.value, customMinutesInput)}
+                className="w-20 min-h-[44px] pk-input px-3 text-sm font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="fast-custom-minutes"
+                className="block text-xs font-semibold pk-text-secondary mb-1 whitespace-nowrap"
+              >
+                Menit (0–59)
+              </label>
+              <input
+                id="fast-custom-minutes"
+                type="number"
+                min={0}
+                max={59}
+                step={1}
+                inputMode="numeric"
+                value={customMinutesInput}
+                onChange={(e) => handleCustomTimeChange(customHoursInput, e.target.value)}
+                className="w-20 min-h-[44px] pk-input px-3 text-sm font-bold tabular-nums"
+              />
+            </div>
+            <span className="text-xs pk-text-muted tabular-nums pb-3">
+              {customValidationError === null
+                ? `Total ${formatHoursMinutesCompact(parsedCustomDecimal)} · Makan ${formatDurationHm((24 * 60 - (parsedCustomHours * 60 + parsedCustomMinutes)) * 60_000)}`
+                : customValidationError}
             </span>
           </div>
         )}
@@ -397,7 +442,9 @@ export function FastingCard() {
                   : formatDurationHms(activeStatus.remainingMs)}
               </div>
               <div className="text-xs pk-text-muted mt-1 tabular-nums">
-                Target {activeFast.fastHours} jam ({Math.round(activeStatus.progress * 100)}%)
+                {activeStatus.reachedTarget
+                  ? `Target ${formatHoursMinutesCompact(activeFast.fastHours)} (${Math.round(activeStatus.progress * 100)}%)`
+                  : `Sisa ${formatDurationHm(activeStatus.remainingMs)} · Target ${formatHoursMinutesCompact(activeFast.fastHours)} (${Math.round(activeStatus.progress * 100)}%)`}
               </div>
             </div>
 

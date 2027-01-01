@@ -60,7 +60,12 @@ import {
   fmtGram,
   fmtKcal,
   fmtNumInput,
+  formatFoodTitleWithPortion,
+  formatPortionMultiplier,
+  portionCount,
   shiftDate,
+  stepPortionDown,
+  stepPortionUp,
 } from '../ui';
 import { useBackClose } from '../useBackStack';
 
@@ -1295,7 +1300,7 @@ export function TodayView({
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="font-bold text-sm pk-text truncate">
-                                    {log.name}
+                                    {formatFoodTitleWithPortion(log.name, log.grams, log.base.grams)}
                                   </div>
                                   <div className="text-xs pk-text-muted tabular-nums mt-0.5">
                                     {fmtGram(log.grams)} g · P {fmtGram(n.p)} g · K {fmtGram(n.c)} g · L {fmtGram(n.f)} g
@@ -1404,7 +1409,7 @@ export function TodayView({
                                         >
                                           <div className="min-w-0 flex-1">
                                             <div className="font-bold text-sm pk-text truncate">
-                                              {log.name}
+                                              {formatFoodTitleWithPortion(log.name, log.grams, log.base.grams)}
                                             </div>
                                             <div className="text-xs pk-text-muted tabular-nums mt-0.5">
                                               {fmtGram(log.grams)} g · P {fmtGram(n.p)} g · K {fmtGram(n.c)} g · L {fmtGram(n.f)} g
@@ -2355,7 +2360,59 @@ export function TodayView({
                 )}
               </>
             ) : editor.mode === 'edit' && editor.editTab === 'portion' && editor.log ? (
+              (() => {
+                const log = editor.log;
+                const curGramsNum = parseNum(editor.grams);
+                const hasValidGrams = Number.isFinite(curGramsNum) && curGramsNum > 0;
+                const curN = hasValidGrams && log.base.grams > 0
+                  ? portionCount(curGramsNum, log.base.grams)
+                  : 1;
+                const canStepDown = hasValidGrams && Math.round(curN * 100) / 100 > 1;
+                return (
               <>
+                <div>
+                  <span className="block text-xs font-semibold pk-text-secondary mb-1.5">
+                    Jumlah porsi (1 porsi = {fmtGram(log.base.grams)} g)
+                  </span>
+                  <div className="grid grid-cols-3 gap-2 items-center pk-surface-alt p-1.5 rounded-xl">
+                    <button
+                      type="button"
+                      disabled={!canStepDown}
+                      aria-label="Kurangi porsi"
+                      onClick={() => {
+                        const nextN = stepPortionDown(curN);
+                        setEditor({
+                          ...editor,
+                          grams: fmtNumInput(nextN * log.base.grams),
+                        });
+                      }}
+                      className="min-h-[44px] rounded-lg pk-btn-ghost text-lg font-extrabold disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      −
+                    </button>
+                    <div
+                      className="text-center text-base font-extrabold tabular-nums pk-text"
+                      aria-live="polite"
+                    >
+                      {formatPortionMultiplier(curN)}×
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Tambah porsi"
+                      onClick={() => {
+                        const nextN = hasValidGrams ? stepPortionUp(curN) : 1;
+                        setEditor({
+                          ...editor,
+                          grams: fmtNumInput(nextN * log.base.grams),
+                        });
+                      }}
+                      className="min-h-[44px] rounded-lg pk-btn-ghost text-lg font-extrabold"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <label
                     htmlFor="editor-grams-only"
@@ -2372,7 +2429,7 @@ export function TodayView({
                     className="w-full min-h-[48px] rounded-xl pk-input px-3 text-lg font-bold tabular-nums focus:outline-none"
                   />
                   <p className="text-xs pk-text-muted mt-1.5 tabular-nums">
-                    Acuan awal: {fmtGram(editor.log.base.grams)} g = {fmtKcal(editor.log.base.kcal)} kkal. Mengubah gramasi menghitung ulang otomatis tanpa menghilangkan angka acuan.
+                    Acuan awal: {fmtGram(log.base.grams)} g = {fmtKcal(log.base.kcal)} kkal. Mengubah gramasi menghitung ulang otomatis tanpa menghilangkan angka acuan.
                   </p>
                 </div>
 
@@ -2409,6 +2466,8 @@ export function TodayView({
                   </div>
                 )}
               </>
+                );
+              })()
             ) : (
               <>
                 <div>

@@ -15,7 +15,7 @@ import type {
   FastingPlanSetting,
 } from './types';
 import {
-  FAST_MAX_HOURS,
+  FAST_MAX_HOURS_DECIMAL,
   FAST_MIN_HOURS,
   clampCustomHours,
   resolveFastHours,
@@ -416,7 +416,7 @@ export async function saveWeight(kg: number, date = localDate()): Promise<void> 
   }
   await db.weights.put({
     date,
-    kg: Math.round(kg * 100) / 100,
+    kg: Math.round(kg * 10) / 10,
     updatedAt: Date.now(),
   });
 }
@@ -449,10 +449,10 @@ export async function startFast(
     if (
       customHours === undefined ||
       !Number.isFinite(customHours) ||
-      Math.round(customHours) < FAST_MIN_HOURS ||
-      Math.round(customHours) > FAST_MAX_HOURS
+      customHours < FAST_MIN_HOURS ||
+      customHours > FAST_MAX_HOURS_DECIMAL + 1e-4
     ) {
-      throw new Error('Jam puasa kustom harus antara 1 sampai 23 jam.');
+      throw new Error('Durasi puasa kustom harus antara 1 jam sampai 23 jam 59 menit.');
     }
   }
   const rangeErr = validateFastRange(startedAt, null, { maxNow: Date.now() });
@@ -520,10 +520,10 @@ export async function updateFast(
     if (patch.plan !== undefined || patch.fastHours !== undefined) {
       if (nextPlan === 'custom') {
         const h = patch.fastHours ?? current.fastHours;
-        if (!Number.isFinite(h) || Math.round(h) < FAST_MIN_HOURS || Math.round(h) > FAST_MAX_HOURS) {
-          throw new Error('Jam puasa kustom harus antara 1 sampai 23 jam.');
+        if (!Number.isFinite(h) || h < FAST_MIN_HOURS || h > FAST_MAX_HOURS_DECIMAL + 1e-4) {
+          throw new Error('Durasi puasa kustom harus antara 1 jam sampai 23 jam 59 menit.');
         }
-        nextHours = Math.round(h);
+        nextHours = clampCustomHours(h);
       } else {
         nextHours = resolveFastHours(nextPlan);
       }
@@ -651,7 +651,7 @@ const fastSchema = z.object({
   startedAt: n,
   endedAt: n.nullable(),
   plan: z.enum(['16:8', '18:6', '20:4', 'custom']),
-  fastHours: z.number().finite().min(1).max(23),
+  fastHours: z.number().finite().min(1).lt(24),
   updatedAt: n,
 });
 

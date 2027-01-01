@@ -4,18 +4,20 @@ import { Pencil, Trash2, X } from 'lucide-react';
 import { db } from '../db';
 import {
   FAST_MAX_HOURS,
-  FAST_MIN_HOURS,
   FAST_PLAN_OPTIONS,
-  HOUR_MS,
   combineLocalDateAndTime,
+  fastHoursToMs,
   formatDurationHm,
   formatFastDateLabel,
   formatLocalTime,
   formatPlanLabel,
   resolveFastHours,
+  splitFastHours,
   summarizeFasts30Days,
+  toFastHoursDecimal,
   toLocalDateInput,
   toLocalTimeInput,
+  validateCustomHoursMinutes,
   validateFastRange,
 } from '../fasting';
 import { deleteFast, updateFast } from '../repo';
@@ -26,6 +28,7 @@ interface EditFastState {
   fast: FastEntry;
   plan: FastPlan;
   customHours: string;
+  customMinutes: string;
   startDate: string;
   startTime: string;
   keepActive: boolean;
@@ -79,10 +82,12 @@ export function FastingHistorySection() {
 
   const openEdit = (fast: FastEntry) => {
     const endRef = fast.endedAt ?? Date.now();
+    const split = splitFastHours(fast.fastHours);
     setEditing({
       fast,
       plan: fast.plan,
-      customHours: String(fast.fastHours),
+      customHours: String(split.hours),
+      customMinutes: String(split.minutes),
       startDate: toLocalDateInput(fast.startedAt),
       startTime: toLocalTimeInput(fast.startedAt),
       keepActive: fast.endedAt === null,
@@ -111,22 +116,16 @@ export function FastingHistorySection() {
       }
     }
 
-    const customNum = Number(editing.customHours.trim().replace(',', '.'));
-    if (
-      editing.plan === 'custom' &&
-      (!Number.isFinite(customNum) ||
-        Math.round(customNum) < FAST_MIN_HOURS ||
-        Math.round(customNum) > FAST_MAX_HOURS)
-    ) {
-      setEditing((prev) =>
-        prev
-          ? {
-              ...prev,
-              error: `Jam puasa "Atur sendiri" harus antara ${FAST_MIN_HOURS} sampai ${FAST_MAX_HOURS} jam.`,
-            }
-          : null
-      );
-      return;
+    const hRaw = editing.customHours.trim();
+    const mRaw = editing.customMinutes.trim();
+    const customH = /^\d+$/.test(hRaw) ? Number(hRaw) : NaN;
+    const customM = mRaw === '' ? 0 : /^\d+$/.test(mRaw) ? Number(mRaw) : NaN;
+    if (editing.plan === 'custom') {
+      const customErr = validateCustomHoursMinutes(customH, customM);
+      if (customErr) {
+        setEditing((prev) => (prev ? { ...prev, error: customErr } : null));
+        return;
+      }
     }
 
     const rangeErr = validateFastRange(startMs, endMs, {
@@ -140,7 +139,9 @@ export function FastingHistorySection() {
     setSaving(true);
     try {
       const nextHours =
-        editing.plan === 'custom' ? Math.round(customNum) : resolveFastHours(editing.plan);
+        editing.plan === 'custom'
+          ? toFastHoursDecimal(customH, customM)
+          : resolveFastHours(editing.plan);
       await updateFast(editing.fast.id, {
         startedAt: startMs,
         endedAt: endMs,
@@ -207,7 +208,7 @@ export function FastingHistorySection() {
             const isActive = fast.endedAt === null;
             const endRef = isActive ? nowTick : fast.endedAt!;
             const durMs = Math.max(0, endRef - fast.startedAt);
-            const reached = durMs >= fast.fastHours * HOUR_MS;
+            const reached = durMs >= fastHoursToMs(fast.fastHours);
             const startDay = toLocalDateInput(fast.startedAt);
             const endDay = isActive ? null : toLocalDateInput(endRef);
             const clockRange = isActive
@@ -327,28 +328,53 @@ export function FastingHistorySection() {
                 ))}
               </div>
               {editing.plan === 'custom' && (
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="ef-custom-hours"
-                    className="text-xs font-semibold pk-text-secondary"
-                  >
-                    Jam puasa (1–23):
-                  </label>
-                  <input
-                    id="ef-custom-hours"
-                    type="number"
-                    min={FAST_MIN_HOURS}
-                    max={FAST_MAX_HOURS}
-                    step={1}
-                    inputMode="numeric"
-                    value={editing.customHours}
-                    onChange={(e) =>
-                      setEditing((prev) =>
-                        prev ? { ...prev, customHours: e.target.value, error: null } : null
-                      )
-                    }
-                    className="w-24 min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
-                  />
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="ef-custom-hours"
+                      className="block text-xs font-semibold pk-text-secondary mb-1"
+                    >
+                      Jam (0–23)
+                    </label>
+                    <input
+                      id="ef-custom-hours"
+                      type="number"
+                      min={0}
+                      max={FAST_MAX_HOURS}
+                      step={1}
+                      inputMode="numeric"
+                      value={editing.customHours}
+                      onChange={(e) =>
+                        setEditing((prev) =>
+                          prev ? { ...prev, customHours: e.target.value, error: null } : null
+                        )
+                      }
+                      className="w-20 min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="ef-custom-minutes"
+                      className="block text-xs font-semibold pk-text-secondary mb-1"
+                    >
+                      Menit (0–59)
+                    </label>
+                    <input
+                      id="ef-custom-minutes"
+                      type="number"
+                      min={0}
+                      max={59}
+                      step={1}
+                      inputMode="numeric"
+                      value={editing.customMinutes}
+                      onChange={(e) =>
+                        setEditing((prev) =>
+                          prev ? { ...prev, customMinutes: e.target.value, error: null } : null
+                        )
+                      }
+                      className="w-20 min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
               )}
             </div>

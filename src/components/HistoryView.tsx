@@ -13,7 +13,16 @@ import { db } from '../db';
 import { localDate, nutrition, targetFor, tdee, total } from '../lib';
 import { deleteWeight, exportBackup, recordBackupNow, restoreBackup, saveWeight } from '../repo';
 import type { Macro } from '../types';
-import { dateRangeEndingAt, fmtDateShort, fmtGram, fmtKcal, shiftDate } from '../ui';
+import {
+  dateRangeEndingAt,
+  fmtDateShort,
+  fmtGram,
+  fmtKcal,
+  fmtWeight,
+  parseWeightInput,
+  roundWeightKg,
+  shiftDate,
+} from '../ui';
 import { useBackClose } from '../useBackStack';
 import { usePWAInstall } from '../usePWAInstall';
 import { FastingHistorySection } from './FastingHistorySection';
@@ -97,14 +106,23 @@ export function HistoryView({
   const [age, setAge] = useState('28');
   const [activity, setActivity] = useState(1.55);
 
+  const tdeeKgParsed = useMemo(() => parseWeightInput(kg), [kg]);
+  const tdeeKgError = useMemo(() => {
+    if (kg.trim() === '') return null;
+    if (!Number.isFinite(tdeeKgParsed) || tdeeKgParsed < 20 || tdeeKgParsed > 400) {
+      return 'Berat badan harus berupa angka 20 sampai 400 kg.';
+    }
+    return null;
+  }, [kg, tdeeKgParsed]);
+
   const calculatedTdee = useMemo(() => {
-    const kgN = Number(kg.replace(',', '.'));
+    const kgN = Number.isFinite(tdeeKgParsed) ? roundWeightKg(tdeeKgParsed) : NaN;
     const cmN = Number(cm.replace(',', '.'));
     const ageN = Number(age.replace(',', '.'));
-    if (!(kgN > 0 && cmN > 0 && ageN > 0)) return null;
+    if (!(kgN >= 20 && kgN <= 400 && cmN > 0 && ageN > 0)) return null;
     if (![kgN, cmN, ageN].every(Number.isFinite)) return null;
     return tdee(sex, kgN, cmN, ageN, activity);
-  }, [sex, kg, cm, age, activity]);
+  }, [sex, tdeeKgParsed, cm, age, activity]);
 
   // Backup & Restore
   const fileRef = useRef<HTMLInputElement>(null);
@@ -172,7 +190,7 @@ export function HistoryView({
   const applyTdeeToForm = (delta: number) => {
     if (!calculatedTdee) return;
     const kcalVal = Math.max(800, calculatedTdee + delta);
-    const kgN = Number(kg.replace(',', '.')) || 60;
+    const kgN = Number.isFinite(tdeeKgParsed) ? roundWeightKg(tdeeKgParsed) : 60;
     const pVal = Math.round(kgN * 1.6);
     const fVal = Math.round((kcalVal * 0.25) / 9);
     const cVal = Math.max(0, Math.round((kcalVal - pVal * 4 - fVal * 9) / 4));
@@ -216,14 +234,15 @@ export function HistoryView({
     e.preventDefault();
     setWeightMsg(null);
     setWeightErr(null);
-    const val = Number(weightInput.trim().replace(',', '.'));
-    if (!Number.isFinite(val) || val < 20 || val > 400) {
+    const rawVal = parseWeightInput(weightInput);
+    if (!Number.isFinite(rawVal) || rawVal < 20 || rawVal > 400) {
       setWeightErr('Berat badan harus berupa angka 20 sampai 400 kg.');
       return;
     }
+    const val = roundWeightKg(rawVal);
     try {
       await saveWeight(val, weightDate || localDate());
-      setWeightMsg(`Berat ${fmtGram(val)} kg disimpan untuk ${weightDate}.`);
+      setWeightMsg(`Berat ${fmtWeight(val)} kg disimpan untuk ${weightDate}.`);
       setWeightInput('');
     } catch (err) {
       setWeightErr(err instanceof Error ? err.message : 'Gagal menyimpan berat badan.');
@@ -698,10 +717,10 @@ export function HistoryView({
               </h2>
               <p className="text-xs pk-text-muted mt-1 tabular-nums">
                 {weightChart.latest
-                  ? `Terakhir ${fmtGram(weightChart.latest.kg)} kg (${fmtDateShort(weightChart.latest.date)})`
+                  ? `Terakhir ${fmtWeight(weightChart.latest.kg)} kg (${fmtDateShort(weightChart.latest.date)})`
                   : 'Belum ada catatan berat badan'}
                 {weightChart.latestAvg7 !== null
-                  ? ` · Rata-rata 7h ${fmtGram(weightChart.latestAvg7)} kg`
+                  ? ` · Rata-rata 7h ${fmtWeight(weightChart.latestAvg7)} kg`
                   : ''}
               </p>
             </div>
@@ -750,7 +769,7 @@ export function HistoryView({
                 id="weight-kg"
                 type="text"
                 inputMode="decimal"
-                placeholder="20–400"
+                placeholder="Mis. 68,4"
                 value={weightInput}
                 onChange={(e) => setWeightInput(e.target.value)}
                 className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
@@ -804,7 +823,7 @@ export function HistoryView({
                           textAnchor="end"
                           className="fill-slate-500 dark:fill-slate-400 text-[10px] tabular-nums"
                         >
-                          {fmtGram(val)}
+                          {fmtWeight(val)}
                         </text>
                       </g>
                     );
@@ -846,7 +865,7 @@ export function HistoryView({
                             r="3.5"
                             className="fill-slate-800 dark:fill-white"
                           >
-                            <title>{`${pt.date}: ${fmtGram(pt.kg)} kg`}</title>
+                            <title>{`${pt.date}: ${fmtWeight(pt.kg)} kg`}</title>
                           </circle>
                         )}
                         {showTick && (
@@ -895,7 +914,7 @@ export function HistoryView({
                     </span>
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-sm pk-text">
-                        {fmtGram(w.kg)} kg
+                        {fmtWeight(w.kg)} kg
                       </span>
                       <button
                         type="button"
@@ -1306,6 +1325,12 @@ export function HistoryView({
               />
             </div>
           </div>
+
+          {tdeeKgError && (
+            <p className="text-xs font-bold pk-danger-text" role="alert">
+              {tdeeKgError}
+            </p>
+          )}
 
           <div>
             <label

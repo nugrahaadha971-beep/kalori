@@ -6,6 +6,9 @@ export const DAY_MS = 24 * HOUR_MS;
 export const FAST_MAX_DURATION_MS = 48 * HOUR_MS;
 export const FAST_MIN_HOURS = 1;
 export const FAST_MAX_HOURS = 23;
+export const FAST_MIN_MINUTES_TOTAL = 60;
+export const FAST_MAX_MINUTES_TOTAL = 23 * 60 + 59;
+export const FAST_MAX_HOURS_DECIMAL = FAST_MAX_MINUTES_TOTAL / 60;
 
 export const DEFAULT_FAST_PLAN: FastingPlanSetting = {
   plan: '16:8',
@@ -19,12 +22,57 @@ export const FAST_PLAN_OPTIONS: { plan: FastPlan; label: string; hours: number |
   { plan: 'custom', label: 'Atur sendiri', hours: null },
 ];
 
+export function toFastHoursDecimal(hours: number, minutes: number): number {
+  const totalMin = Math.floor(hours) * 60 + Math.floor(minutes);
+  return Math.round((totalMin / 60) * 10000) / 10000;
+}
+
+export function splitFastHours(fastHours: number): { hours: number; minutes: number } {
+  if (!Number.isFinite(fastHours) || fastHours <= 0) return { hours: 16, minutes: 0 };
+  const totalMin = Math.min(
+    FAST_MAX_MINUTES_TOTAL,
+    Math.max(FAST_MIN_MINUTES_TOTAL, Math.round(fastHours * 60))
+  );
+  return { hours: Math.floor(totalMin / 60), minutes: totalMin % 60 };
+}
+
+export function validateCustomHoursMinutes(hours: number, minutes: number): string | null {
+  if (!Number.isFinite(hours) || !Number.isInteger(hours) || hours < 0 || hours > FAST_MAX_HOURS) {
+    return `Jam harus bilangan bulat 0 sampai ${FAST_MAX_HOURS}.`;
+  }
+  if (!Number.isFinite(minutes) || !Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+    return 'Menit harus bilangan bulat 0 sampai 59.';
+  }
+  const totalMin = hours * 60 + minutes;
+  if (totalMin < FAST_MIN_MINUTES_TOTAL) {
+    return 'Total durasi puasa minimal 1 jam.';
+  }
+  if (totalMin > FAST_MAX_MINUTES_TOTAL) {
+    return 'Total durasi puasa maksimal 23 jam 59 menit.';
+  }
+  return null;
+}
+
 export function clampCustomHours(hours: number): number {
   if (!Number.isFinite(hours)) return 16;
-  const rounded = Math.round(hours);
-  if (rounded < FAST_MIN_HOURS) return FAST_MIN_HOURS;
-  if (rounded > FAST_MAX_HOURS) return FAST_MAX_HOURS;
-  return rounded;
+  const totalMin = Math.min(
+    FAST_MAX_MINUTES_TOTAL,
+    Math.max(FAST_MIN_MINUTES_TOTAL, Math.round(hours * 60))
+  );
+  return Math.round((totalMin / 60) * 10000) / 10000;
+}
+
+export function formatHoursMinutesCompact(fastHours: number): string {
+  const totalMin = Math.max(0, Math.round(fastHours * 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}j`;
+  return `${h}j ${m}m`;
+}
+
+export function fastHoursToMs(fastHours: number): number {
+  return Math.round(Math.max(FAST_MIN_HOURS, fastHours) * 60) * 60_000;
 }
 
 export function resolveFastHours(plan: FastPlan, customHours = 16): number {
@@ -35,7 +83,7 @@ export function resolveFastHours(plan: FastPlan, customHours = 16): number {
 }
 
 export function formatPlanLabel(plan: FastPlan, fastHours: number): string {
-  if (plan === 'custom') return `Atur sendiri (${fastHours}j)`;
+  if (plan === 'custom') return `Atur sendiri (${formatHoursMinutesCompact(fastHours)})`;
   return plan;
 }
 
@@ -51,8 +99,8 @@ export function normalizePlanSetting(raw: unknown): FastingPlanSetting {
     typeof rec.customHours === 'number' &&
     Number.isFinite(rec.customHours) &&
     rec.customHours >= FAST_MIN_HOURS &&
-    rec.customHours <= FAST_MAX_HOURS
-      ? Math.round(rec.customHours)
+    rec.customHours < 24
+      ? clampCustomHours(rec.customHours)
       : 16;
   return { plan, customHours };
 }
@@ -73,9 +121,9 @@ export function formatDurationHm(ms: number): string {
   const totalMin = Math.max(0, Math.floor(ms / 60_000));
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  if (h === 0) return `${m} m`;
-  if (m === 0) return `${h} j`;
-  return `${h} j ${m} m`;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}j`;
+  return `${h}j ${m}m`;
 }
 
 export interface FastStatus {
@@ -95,7 +143,7 @@ export function computeFastStatus(
   const isActive = fast.endedAt === null;
   const endRef = isActive ? now : fast.endedAt!;
   const elapsedMs = Math.max(0, endRef - fast.startedAt);
-  const targetMs = Math.max(1, fast.fastHours) * HOUR_MS;
+  const targetMs = fastHoursToMs(fast.fastHours);
   const targetEndAt = fast.startedAt + targetMs;
   const remainingMs = Math.max(0, targetEndAt - endRef);
   const reachedTarget = elapsedMs >= targetMs;
@@ -217,7 +265,7 @@ export function summarizeFasts30Days(
   const completed = recent.filter((f) => f.endedAt !== null);
   const completedCount = completed.length;
   const targetReachedCount = completed.filter(
-    (f) => f.endedAt! - f.startedAt >= f.fastHours * HOUR_MS
+    (f) => f.endedAt! - f.startedAt >= fastHoursToMs(f.fastHours)
   ).length;
   const avgDurationMs =
     completedCount > 0
