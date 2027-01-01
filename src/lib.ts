@@ -114,14 +114,20 @@ export async function hashPayload(d: Payload): Promise<string> {
 
 export function buildPrompt(date: string, meal: Meal): string {
   return `Kamu membantu mencatat gizi. Analisis makanan dari foto atau teks saya.
-Balas HANYA satu blok kode JSON, tanpa penjelasan:
+Format balasan:
+1. Penjelasan singkat dalam bahasa Indonesia: hidangan yang dikenali dan asumsi porsi (maksimal 2 kalimat).
+2. Rincian per komponen berupa daftar: nama, gram, kkal, P, K, L.
+3. Total kkal dan makro, lalu satu catatan gizi singkat.
+4. Terakhir, satu blok kode berisi JSON dalam satu baris seperti contoh ini:
 {"v":1,"date":"${date}","meal":"${meal}","items":[{"name":"","grams":0,"kcal":0,"p":0,"c":0,"f":0,"group":""}],"note":""}
 Aturan:
+- Jangan memakai tanda kurung kurawal di luar blok kode JSON.
+- Angka di penjelasan, daftar, dan total harus sama persis dengan di JSON.
 - Satu item per jenis makanan; sertakan minyak, saus, dan minuman manis.
 - Jika saya menyebut satu hidangan (mis. siomay Bandung), tetap rinci komponennya sebagai item terpisah, dan isi group semua komponen dengan nama hidangan itu. Makanan tunggal tidak perlu group.
 - kcal, p, c, f adalah total untuk porsi itu (bukan per 100 g). p, c, f dalam gram.
 - Angka memakai titik desimal, tanpa satuan.
 - Nama makanan dalam bahasa Indonesia.
-- Jika porsi tidak jelas, perkirakan dan tulis asumsinya di note (maksimal 200 karakter).
+- Jika porsi tidak jelas, perkirakan dan tulis asumsinya di note (maksimal 100 karakter).
 Makanan saya:`;
 }

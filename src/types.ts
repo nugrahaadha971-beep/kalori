@@ -28,3 +28,21 @@ export interface WeightEntry {
   kg: number;
   updatedAt: number;
 }
+export type FastPlan = '16:8' | '18:6' | '20:4' | 'custom';
+export interface FastEntry {
+  id: string;
+  startedAt: number;
+  endedAt: number | null;
+  plan: FastPlan;
+  fastHours: number;
+  updatedAt: number;
+}
+export interface FastingPlanSetting {
+  plan: FastPlan;
+  customHours: number;
+}
+export interface SettingEntry {
+  key: string;
+  value: unknown;
+}
+

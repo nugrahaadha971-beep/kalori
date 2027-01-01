@@ -1,7 +1,27 @@
 import { z } from 'zod';
 import { db } from './db';
 import { dateSchema, hashPayload, localDate } from './lib';
-import type { Payload, Item, Meal, FoodLog, Macro, FavoriteFood, FavoriteItem, WeightEntry } from './types';
+import type {
+  Payload,
+  Item,
+  Meal,
+  FoodLog,
+  Macro,
+  FavoriteFood,
+  FavoriteItem,
+  WeightEntry,
+  FastEntry,
+  FastPlan,
+  FastingPlanSetting,
+} from './types';
+import {
+  FAST_MAX_HOURS,
+  FAST_MIN_HOURS,
+  clampCustomHours,
+  resolveFastHours,
+  selectFastsForMerge,
+  validateFastRange,
+} from './fasting';
 
 export const LAST_BACKUP_KEY = 'lastBackupAt';
 const BACKUP_SNOOZE_KEY = 'pk-backup-remind-after';
@@ -403,6 +423,124 @@ export async function saveWeight(kg: number, date = localDate()): Promise<void> 
 
 export const deleteWeight = (date: string) => db.weights.delete(date);
 
+export const FASTING_PLAN_SETTING_KEY = 'fastingPlan';
+
+export async function saveFastingPlan(setting: FastingPlanSetting): Promise<void> {
+  const plan: FastPlan =
+    setting.plan === '16:8' ||
+    setting.plan === '18:6' ||
+    setting.plan === '20:4' ||
+    setting.plan === 'custom'
+      ? setting.plan
+      : '16:8';
+  const customHours = clampCustomHours(setting.customHours);
+  await db.settings.put({
+    key: FASTING_PLAN_SETTING_KEY,
+    value: { plan, customHours },
+  });
+}
+
+export async function startFast(
+  plan: FastPlan,
+  customHours?: number,
+  startedAt = Date.now()
+): Promise<FastEntry> {
+  if (plan === 'custom') {
+    if (
+      customHours === undefined ||
+      !Number.isFinite(customHours) ||
+      Math.round(customHours) < FAST_MIN_HOURS ||
+      Math.round(customHours) > FAST_MAX_HOURS
+    ) {
+      throw new Error('Jam puasa kustom harus antara 1 sampai 23 jam.');
+    }
+  }
+  const rangeErr = validateFastRange(startedAt, null, { maxNow: Date.now() });
+  if (rangeErr) throw new Error(rangeErr);
+
+  const fastHours = resolveFastHours(plan, customHours);
+  const now = Date.now();
+  const entry: FastEntry = {
+    id: crypto.randomUUID(),
+    startedAt,
+    endedAt: null,
+    plan,
+    fastHours,
+    updatedAt: now,
+  };
+
+  await db.transaction('rw', db.fasts, async () => {
+    const existingActive = await db.fasts.filter((f) => f.endedAt === null).first();
+    if (existingActive) {
+      throw new Error('Masih ada puasa yang sedang berjalan. Akhiri dulu sebelum memulai yang baru.');
+    }
+    await db.fasts.add(entry);
+  });
+  return entry;
+}
+
+export async function endFast(id: string, endedAt = Date.now()): Promise<void> {
+  await db.transaction('rw', db.fasts, async () => {
+    const current = await db.fasts.get(id);
+    if (!current) throw new Error('Catatan puasa tidak ditemukan.');
+    const rangeErr = validateFastRange(current.startedAt, endedAt);
+    if (rangeErr) throw new Error(rangeErr);
+    await db.fasts.update(id, { endedAt, updatedAt: Date.now() });
+  });
+}
+
+export async function updateFast(
+  id: string,
+  patch: {
+    startedAt: number;
+    endedAt: number | null;
+    plan?: FastPlan;
+    fastHours?: number;
+  }
+): Promise<void> {
+  const maxNow = patch.endedAt === null ? Date.now() : undefined;
+  const rangeErr = validateFastRange(patch.startedAt, patch.endedAt, { maxNow });
+  if (rangeErr) throw new Error(rangeErr);
+
+  await db.transaction('rw', db.fasts, async () => {
+    const current = await db.fasts.get(id);
+    if (!current) throw new Error('Catatan puasa tidak ditemukan.');
+
+    if (patch.endedAt === null && current.endedAt !== null) {
+      const otherActive = await db.fasts
+        .filter((f) => f.endedAt === null && f.id !== id)
+        .first();
+      if (otherActive) {
+        throw new Error('Sudah ada puasa aktif lain. Tidak boleh ada dua puasa aktif.');
+      }
+    }
+
+    const nextPlan = patch.plan ?? current.plan;
+    let nextHours = current.fastHours;
+    if (patch.plan !== undefined || patch.fastHours !== undefined) {
+      if (nextPlan === 'custom') {
+        const h = patch.fastHours ?? current.fastHours;
+        if (!Number.isFinite(h) || Math.round(h) < FAST_MIN_HOURS || Math.round(h) > FAST_MAX_HOURS) {
+          throw new Error('Jam puasa kustom harus antara 1 sampai 23 jam.');
+        }
+        nextHours = Math.round(h);
+      } else {
+        nextHours = resolveFastHours(nextPlan);
+      }
+    }
+
+    await db.fasts.update(id, {
+      startedAt: patch.startedAt,
+      endedAt: patch.endedAt,
+      plan: nextPlan,
+      fastHours: nextHours,
+      updatedAt: Date.now(),
+    });
+  });
+}
+
+export const deleteFast = (id: string) => db.fasts.delete(id);
+
 export const copyLogsToDate = (
   logs: FoodLog[],
   targetDate: string,
@@ -508,6 +646,15 @@ const weightSchema = z.object({
   updatedAt: n,
 });
 
+const fastSchema = z.object({
+  id: z.string().min(1),
+  startedAt: n,
+  endedAt: n.nullable(),
+  plan: z.enum(['16:8', '18:6', '20:4', 'custom']),
+  fastHours: z.number().finite().min(1).max(23),
+  updatedAt: n,
+});
+
 const backupSchema = z.discriminatedUnion('schemaVersion', [
   z.object({
     ...backupBaseFields,
@@ -533,16 +680,24 @@ const backupSchema = z.discriminatedUnion('schemaVersion', [
     favorites: z.array(favoriteSchemaV3),
     weights: z.array(weightSchema),
   }),
+  z.object({
+    ...backupBaseFields,
+    schemaVersion: z.literal(5),
+    favorites: z.array(favoriteSchemaV3),
+    weights: z.array(weightSchema),
+    fasts: z.array(fastSchema),
+  }),
 ]);
 
 export async function exportBackup(): Promise<Blob> {
   const data = {
-    app: 'pencatat-kalori', schemaVersion: 4, exportedAt: new Date().toISOString(),
+    app: 'pencatat-kalori', schemaVersion: 5, exportedAt: new Date().toISOString(),
     foodLogs: await db.foodLogs.toArray(),
     dailyTargets: await db.dailyTargets.toArray(),
     importHistory: await db.importHistory.toArray(),
     favorites: await db.favorites.toArray(),
     weights: await db.weights.toArray(),
+    fasts: await db.fasts.toArray(),
   };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
@@ -556,12 +711,12 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
   }
   const parsed = backupSchema.safeParse(rawJson); // gagal = database tidak disentuh
   if (!parsed.success) {
-    throw new Error('Format file backup tidak sesuai dengan Pencatat Kalori (versi 1–4).');
+    throw new Error('Format file backup tidak sesuai dengan Pencatat Kalori (versi 1–5).');
   }
   const data = parsed.data;
   await db.transaction(
     'rw',
-    [db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, db.weights],
+    [db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, db.weights, db.fasts],
     async () => {
       if (mode === 'replace') {
         await Promise.all([
@@ -570,6 +725,7 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
           db.importHistory.clear(),
           db.favorites.clear(),
           db.weights.clear(),
+          db.fasts.clear(),
         ]);
       }
       const logs = data.foodLogs as FoodLog[];
@@ -585,7 +741,12 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
         }
       }
       await db.importHistory.bulkPut(data.importHistory as never);
-      if (data.schemaVersion === 2 || data.schemaVersion === 3 || data.schemaVersion === 4) {
+      if (
+        data.schemaVersion === 2 ||
+        data.schemaVersion === 3 ||
+        data.schemaVersion === 4 ||
+        data.schemaVersion === 5
+      ) {
         if (mode === 'replace') {
           await db.favorites.bulkPut(data.favorites as FavoriteFood[]);
         } else {
@@ -596,12 +757,24 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
           }
         }
       }
-      if (data.schemaVersion === 4) {
+      if (data.schemaVersion === 4 || data.schemaVersion === 5) {
         const incoming = data.weights as WeightEntry[];
         const oldWeights = await db.weights.bulkGet(incoming.map(w => w.date));
         await db.weights.bulkPut(
           incoming.filter((w, i) => !oldWeights[i] || w.updatedAt > oldWeights[i]!.updatedAt)
         );
+      }
+      if (data.schemaVersion === 5) {
+        const incomingFasts = data.fasts as FastEntry[];
+        if (mode === 'replace') {
+          await db.fasts.bulkPut(incomingFasts);
+        } else {
+          const existingFasts = await db.fasts.toArray();
+          const fastsToPut = selectFastsForMerge(existingFasts, incomingFasts);
+          if (fastsToPut.length > 0) {
+            await db.fasts.bulkPut(fastsToPut);
+          }
+        }
       }
     }
   );

@@ -387,26 +387,26 @@ export function ImportView({
   };
 
   return (
-    <div className={embedded ? 'flex flex-col gap-4' : 'grid grid-cols-1 md:grid-cols-12 gap-6 items-start'}>
+    <div className={embedded ? 'flex flex-col gap-4' : 'grid grid-cols-1 md:grid-cols-12 gap-5 items-start'}>
       {/* Kolom Kiri: Salin Prompt + Kotak Tempel */}
       <section className={embedded ? 'flex flex-col gap-4' : 'md:col-span-5 flex flex-col gap-4'}>
         <div
           className={
             embedded
               ? 'flex flex-col gap-4'
-              : 'border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4'
+              : 'pk-card rounded-2xl p-4 flex flex-col gap-4'
           }
         >
           {embedded ? (
-            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+            <p className="text-xs pk-text-secondary">
               Salin prompt ke aplikasi AI pilihan Anda, lalu tempel balasan JSON di bawah ini. Tidak ada data yang dikirim ke server.
             </p>
           ) : (
-            <div className="border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
-              <h1 className="text-2xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
+            <div className="border-b pk-divider pb-3">
+              <h1 className="text-xl font-extrabold tracking-tight pk-text leading-tight">
                 Import AI
               </h1>
-              <p className="text-sm text-neutral-600 dark:text-neutral-300 mt-1.5">
+              <p className="text-sm pk-text-secondary mt-1.5">
                 Salin prompt ke aplikasi AI pilihan Anda, lalu tempel balasan JSON di bawah ini. Tidak ada data yang dikirim ke server.
               </p>
             </div>
@@ -414,7 +414,7 @@ export function ImportView({
 
           {fromShare && (
             <div
-              className="border-2 border-[#15803d] dark:border-[#22c55e] bg-neutral-50 dark:bg-[#0d110f] px-3 py-2 text-xs font-bold text-neutral-950 dark:text-neutral-100"
+              className="pk-badge-emerald rounded-xl px-3 py-2 text-xs font-semibold pk-text"
               role="status"
             >
               Teks diterima dari menu berbagi. Periksa pratinjau di bawah lalu simpan secara manual.
@@ -425,7 +425,7 @@ export function ImportView({
             <div>
               <label
                 htmlFor="prompt-date"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Tanggal
               </label>
@@ -434,13 +434,13 @@ export function ImportView({
                 type="date"
                 value={promptDate}
                 onChange={(e) => e.target.value && setPromptDate(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-2.5 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="prompt-meal"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Waktu makan
               </label>
@@ -448,7 +448,7 @@ export function ImportView({
                 id="prompt-meal"
                 value={promptMeal}
                 onChange={(e) => setPromptMeal(e.target.value as Meal)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-2.5 text-sm focus:outline-none"
               >
                 {MEAL_ORDER.map((m) => (
                   <option key={m} value={m}>
@@ -460,11 +460,11 @@ export function ImportView({
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
+            <div className="text-xs font-semibold pk-text-secondary">
               Pilih aplikasi AI
             </div>
             <div
-              className="grid grid-cols-3 border border-neutral-950 dark:border-neutral-300"
+              className="grid grid-cols-3 gap-1.5 pk-surface-alt p-1 rounded-xl"
               role="group"
               aria-label="Pilih aplikasi AI"
             >
@@ -476,10 +476,10 @@ export function ImportView({
                     type="button"
                     onClick={() => setAiProvider(p.id)}
                     aria-pressed={active}
-                    className={`min-h-[44px] px-2 text-xs font-bold whitespace-nowrap ${
+                    className={`min-h-[44px] px-2 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                        : 'text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                        ? 'pk-btn-primary'
+                        : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                     }`}
                   >
                     {p.label}
@@ -491,7 +491,7 @@ export function ImportView({
             <button
               type="button"
               onClick={handleCopyAndOpenAI}
-              className="w-full min-h-[48px] bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] rounded-xl pk-btn-primary text-sm font-bold flex items-center justify-center gap-2"
             >
               <ExternalLink className="w-4 h-4" />
               Salin & buka AI
@@ -501,11 +501,11 @@ export function ImportView({
               <button
                 type="button"
                 onClick={handleCopyPrompt}
-                className="w-full min-h-[44px] border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#0d110f] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-950 dark:text-neutral-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="w-full min-h-[44px] rounded-xl pk-btn-ghost text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 {copiedFlag === 'prompt' ? (
                   <>
-                    <Check className="w-4 h-4 text-[#15803d] dark:text-[#22c55e]" />
+                    <Check className="w-4 h-4 pk-accent-text" />
                     Prompt tersalin
                   </>
                 ) : (
@@ -520,7 +520,7 @@ export function ImportView({
                 <button
                   type="button"
                   onClick={() => void handleSharePrompt()}
-                  className="w-full min-h-[44px] border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#0d110f] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-950 dark:text-neutral-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="w-full min-h-[44px] rounded-xl pk-btn-ghost text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4" />
                   Bagikan ke AI
@@ -529,11 +529,11 @@ export function ImportView({
             </div>
           </div>
 
-          <div className="border-t border-neutral-300 dark:border-neutral-700 pt-4 flex flex-col gap-2">
+          <div className="border-t pk-divider pt-4 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="import-raw"
-                className="text-xs font-bold text-neutral-700 dark:text-neutral-300"
+                className="text-xs font-semibold pk-text-secondary"
               >
                 Tempel balasan AI (JSON)
               </label>
@@ -548,7 +548,7 @@ export function ImportView({
                     setDuplicate(false);
                     setConfirmDupPrompt(false);
                   }}
-                  className="min-h-[44px] px-2 text-xs font-bold text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100 flex items-center gap-1"
+                  className="min-h-[44px] px-2.5 rounded-xl text-xs font-bold pk-text-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 flex items-center gap-1 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Kosongkan
@@ -562,9 +562,9 @@ export function ImportView({
               onChange={(e) => setRawText(e.target.value)}
               rows={8}
               placeholder='Tempel seluruh balasan AI di sini (teks pembuka dan code fence boleh ikut)...'
-              className="w-full border border-neutral-950 dark:border-neutral-400 bg-neutral-50 dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              className="w-full rounded-xl pk-input p-3 text-sm font-mono focus:outline-none"
             />
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs pk-text-muted">
               Draf otomatis tersimpan di perangkat ini.
             </p>
 
@@ -572,7 +572,7 @@ export function ImportView({
               type="button"
               onClick={handleParse}
               disabled={!rawText.trim()}
-              className="w-full min-h-[48px] bg-[#15803d] hover:bg-[#166534] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 mt-1"
+              className="w-full min-h-[48px] rounded-xl pk-btn-primary disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-2 mt-1"
             >
               <FileCode2 className="w-5 h-5" />
               Baca kode
@@ -585,21 +585,21 @@ export function ImportView({
       <section className={embedded ? 'flex flex-col gap-4' : 'md:col-span-7 flex flex-col gap-4'}>
         {savedInfo && (
           <div
-            className="border-2 border-[#15803d] dark:border-[#22c55e] bg-white dark:bg-[#151b18] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="pk-card rounded-2xl border border-emerald-500/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             role="status"
           >
             <div>
-              <div className="font-black text-base text-neutral-950 dark:text-neutral-50">
+              <div className="font-extrabold text-base pk-text">
                 Berhasil disimpan
               </div>
-              <p className="text-sm text-neutral-700 dark:text-neutral-300 tabular-nums">
+              <p className="text-sm pk-text-secondary tabular-nums">
                 {savedInfo.count} item ditambahkan ke tanggal {savedInfo.date}.
               </p>
             </div>
             <button
               type="button"
               onClick={() => onSavedNavigate(savedInfo.date)}
-              className="min-h-[44px] px-4 bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-4 rounded-xl pk-btn-primary text-sm font-bold whitespace-nowrap shrink-0"
             >
               Lihat Hari Ini
             </button>
@@ -608,16 +608,16 @@ export function ImportView({
 
         {parseErrors.length > 0 && (
           <div
-            className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-3"
+            className="pk-danger-box rounded-2xl p-4 flex flex-col gap-3"
             role="alert"
           >
-            <div className="flex items-center gap-2 border-b-2 border-neutral-950 dark:border-neutral-200 pb-2">
-              <AlertTriangle className="w-5 h-5 shrink-0 text-neutral-950 dark:text-neutral-100" />
-              <h2 className="text-base font-black text-neutral-950 dark:text-neutral-50">
+            <div className="flex items-center gap-2 border-b border-red-500/25 pb-2">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h2 className="text-base font-extrabold">
                 Kode belum dapat dibaca ({parseErrors.length} kesalahan)
               </h2>
             </div>
-            <ul className="list-disc pl-5 text-sm text-neutral-900 dark:text-neutral-100 space-y-1">
+            <ul className="list-disc pl-5 text-sm space-y-1">
               {parseErrors.map((err, i) => (
                 <li key={`${err}-${i}`}>{err}</li>
               ))}
@@ -625,11 +625,11 @@ export function ImportView({
             <button
               type="button"
               onClick={handleCopyFix}
-              className="self-start min-h-[44px] px-4 border-2 border-neutral-950 dark:border-neutral-200 text-sm font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-2"
+              className="self-start min-h-[44px] px-4 rounded-xl pk-btn-ghost text-sm font-bold flex items-center gap-2"
             >
               {copiedFlag === 'fix' ? (
                 <>
-                  <Check className="w-4 h-4 text-[#15803d] dark:text-[#22c55e]" />
+                  <Check className="w-4 h-4 pk-accent-text" />
                   Pesan perbaikan tersalin
                 </>
               ) : (
@@ -643,42 +643,42 @@ export function ImportView({
         )}
 
         {!original && parseErrors.length === 0 && !savedInfo && (
-          <div className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#151b18] p-8 text-center">
-            <h2 className="text-base font-black text-neutral-950 dark:text-neutral-100">
+          <div className="pk-surface-alt rounded-2xl border border-dashed pk-divider p-8 text-center">
+            <h2 className="text-base font-extrabold pk-text">
               Pratinjau Impor
             </h2>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1 max-w-sm mx-auto">
+            <p className="text-sm pk-text-muted mt-1 max-w-sm mx-auto">
               Tempel balasan JSON dari AI lalu tekan “Baca kode” untuk memeriksa angka gizi sebelum disimpan.
             </p>
           </div>
         )}
 
         {original && (
-          <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
-            <div className="flex items-baseline justify-between gap-2 border-b-4 border-neutral-950 dark:border-neutral-200 pb-2">
-              <h2 className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+          <div className="pk-card rounded-2xl p-4 flex flex-col gap-4">
+            <div className="flex items-baseline justify-between gap-2 border-b pk-divider pb-2.5">
+              <h2 className="text-lg font-extrabold tracking-tight pk-text">
                 Pratinjau Data
               </h2>
-              <span className="text-sm font-bold tabular-nums text-[#15803d] dark:text-[#22c55e]">
+              <span className="text-sm font-extrabold tabular-nums pk-accent-text">
                 {fmtKcal(selectedSummary.macros.kcal)} kkal
               </span>
             </div>
 
             {repaired && (
-              <div className="border border-neutral-950 dark:border-neutral-400 bg-neutral-50 dark:bg-[#0d110f] px-3 py-2 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+              <div className="pk-surface-alt rounded-xl px-3 py-2 text-xs font-medium pk-text-secondary">
                 Format JSON dirapikan otomatis (tanda kutip lengkung atau koma berlebih).
               </div>
             )}
 
             {(duplicate || confirmDupPrompt) && (
               <div
-                className="border-2 border-neutral-950 dark:border-neutral-200 bg-neutral-100 dark:bg-[#0d110f] p-3 flex flex-col gap-2"
+                className="pk-surface-alt rounded-xl border border-amber-500/40 p-3 flex flex-col gap-2"
                 role="alert"
               >
                 <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-neutral-950 dark:text-neutral-100" />
-                  <div className="text-sm text-neutral-950 dark:text-neutral-100">
-                    <span className="font-black">Duplikat terdeteksi.</span> Kode JSON ini sudah pernah disimpan dan catatannya masih ada. Pastikan Anda memang ingin menyimpannya sekali lagi.
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
+                  <div className="text-sm pk-text">
+                    <span className="font-extrabold">Duplikat terdeteksi.</span> Kode JSON ini sudah pernah disimpan dan catatannya masih ada. Pastikan Anda memang ingin menyimpannya sekali lagi.
                   </div>
                 </div>
               </div>
@@ -688,7 +688,7 @@ export function ImportView({
               <div>
                 <label
                   htmlFor="edit-import-date"
-                  className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                  className="block text-xs font-semibold pk-text-secondary mb-1"
                 >
                   Simpan ke tanggal
                 </label>
@@ -697,13 +697,13 @@ export function ImportView({
                   type="date"
                   value={editDate}
                   onChange={(e) => e.target.value && setEditDate(e.target.value)}
-                  className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                  className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
                 />
               </div>
               <div>
                 <label
                   htmlFor="edit-import-meal"
-                  className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                  className="block text-xs font-semibold pk-text-secondary mb-1"
                 >
                   Waktu makan
                 </label>
@@ -711,7 +711,7 @@ export function ImportView({
                   id="edit-import-meal"
                   value={editMeal}
                   onChange={(e) => setEditMeal(e.target.value as Meal)}
-                  className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                  className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm focus:outline-none"
                 >
                   {MEAL_ORDER.map((m) => (
                     <option key={m} value={m}>
@@ -723,8 +723,8 @@ export function ImportView({
             </div>
 
             {editNote && (
-              <p className="text-xs text-neutral-700 dark:text-neutral-300 border-t border-b border-neutral-300 dark:border-neutral-700 py-2">
-                <span className="font-bold">Catatan AI:</span> {editNote}
+              <p className="text-xs pk-text-secondary border-t border-b pk-divider py-2">
+                <span className="font-bold pk-text">Catatan AI:</span> {editNote}
               </p>
             )}
 
@@ -751,12 +751,12 @@ export function ImportView({
                               : `Pilih ${row.name}`
                           }
                           aria-pressed={row.checked}
-                          className="min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0 text-neutral-950 dark:text-neutral-100"
+                          className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 hover:bg-black/5 dark:hover:bg-white/5"
                         >
                           {row.checked ? (
-                            <CheckSquare className="w-6 h-6 text-[#15803d] dark:text-[#22c55e]" />
+                            <CheckSquare className="w-6 h-6 pk-accent-text" />
                           ) : (
-                            <Square className="w-6 h-6 text-neutral-400" />
+                            <Square className="w-6 h-6 pk-text-muted" />
                           )}
                         </button>
 
@@ -770,7 +770,7 @@ export function ImportView({
                             value={row.name}
                             maxLength={80}
                             onChange={(e) => updateItem(idx, { name: e.target.value })}
-                            className="w-full min-h-[44px] border border-neutral-400 dark:border-neutral-600 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                            className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold focus:outline-none"
                           />
                           <input
                             aria-label={`Grup untuk item ${idx + 1} (opsional)`}
@@ -779,12 +779,12 @@ export function ImportView({
                             maxLength={80}
                             onChange={(e) => updateItem(idx, { group: e.target.value })}
                             placeholder="Grup hidangan (opsional)"
-                            className="w-full min-h-[40px] border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0d110f] text-neutral-800 dark:text-neutral-200 px-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                            className="w-full min-h-[40px] rounded-xl pk-input px-3 text-xs focus:outline-none"
                           />
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-5 gap-2 pl-0 sm:pl-13">
+                      <div className="grid grid-cols-5 gap-1.5 sm:gap-2 pl-0 sm:pl-13">
                         {[
                           { key: 'grams', label: 'Gram' },
                           { key: 'kcal', label: 'Kkal' },
@@ -795,7 +795,7 @@ export function ImportView({
                           <div key={field.key}>
                             <label
                               htmlFor={`item-${field.key}-${idx}`}
-                              className="block text-xs text-neutral-600 dark:text-neutral-400 mb-0.5"
+                              className="block text-xs pk-text-muted mb-0.5"
                             >
                               {field.label}
                             </label>
@@ -809,7 +809,7 @@ export function ImportView({
                                   [field.key]: e.target.value,
                                 } as Partial<EditableItem>)
                               }
-                              className="w-full min-h-[44px] border border-neutral-400 dark:border-neutral-600 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                              className="w-full min-h-[44px] rounded-xl pk-input px-2 text-sm tabular-nums focus:outline-none"
                             />
                           </div>
                         ))}
@@ -820,9 +820,9 @@ export function ImportView({
                           {itemWarnings.map((w) => (
                             <div
                               key={w}
-                              className="flex items-center gap-1.5 text-xs font-bold text-neutral-950 dark:text-neutral-100 bg-neutral-100 dark:bg-[#0d110f] border border-neutral-400 dark:border-neutral-600 px-2.5 py-1.5"
+                              className="flex items-center gap-1.5 text-xs font-semibold pk-text pk-surface-alt rounded-xl border border-amber-500/35 px-2.5 py-1.5"
                             >
-                              <AlertTriangle className="w-4 h-4 shrink-0" />
+                              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
                               <span>{w}</span>
                             </div>
                           ))}
@@ -836,7 +836,7 @@ export function ImportView({
                   return (
                     <div
                       key={`single-${sec.idx}`}
-                      className="border-t-2 border-b border-neutral-950 dark:border-neutral-300 px-1"
+                      className="pk-surface-alt rounded-xl px-2"
                     >
                       {renderRow(sec.idx)}
                     </div>
@@ -854,9 +854,9 @@ export function ImportView({
                 return (
                   <div
                     key={`group-${sec.key}`}
-                    className="border-2 border-neutral-950 dark:border-neutral-200 bg-neutral-50/40 dark:bg-[#111613]"
+                    className="pk-surface-alt rounded-xl overflow-hidden border pk-divider"
                   >
-                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-b-2 border-neutral-950 dark:border-neutral-200 bg-neutral-100 dark:bg-[#1a221e]">
+                    <div className="flex items-center justify-between gap-2 px-2 py-2 border-b pk-divider bg-emerald-500/10">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           type="button"
@@ -867,28 +867,28 @@ export function ImportView({
                               : `Pilih semua grup ${sec.name}`
                           }
                           aria-pressed={allChecked}
-                          className="min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+                          className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0"
                         >
                           {allChecked ? (
-                            <CheckSquare className="w-5 h-5 text-[#15803d] dark:text-[#22c55e]" />
+                            <CheckSquare className="w-5 h-5 pk-accent-text" />
                           ) : (
-                            <Square className="w-5 h-5 text-neutral-400" />
+                            <Square className="w-5 h-5 pk-text-muted" />
                           )}
                         </button>
                         <div className="min-w-0">
-                          <div className="text-sm font-black text-neutral-950 dark:text-neutral-50 truncate">
+                          <div className="text-sm font-extrabold pk-text truncate">
                             {sec.name}
                           </div>
-                          <div className="text-xs text-neutral-600 dark:text-neutral-400 tabular-nums">
+                          <div className="text-xs pk-text-muted tabular-nums">
                             {checkedIndices.length}/{sec.indices.length} dipilih · {fmtGram(grpGrams)} g · P{fmtGram(grpTotals.p)} K{fmtGram(grpTotals.c)} L{fmtGram(grpTotals.f)}
                           </div>
                         </div>
                       </div>
-                      <span className="text-sm font-black tabular-nums text-[#15803d] dark:text-[#22c55e] shrink-0 pr-2">
+                      <span className="text-sm font-extrabold tabular-nums pk-accent-text shrink-0 pr-2">
                         {fmtKcal(grpTotals.kcal)} kkal
                       </span>
                     </div>
-                    <div className="divide-y divide-neutral-300 dark:divide-neutral-700 px-3">
+                    <div className="divide-y pk-divider px-3">
                       {sec.indices.map((i) => renderRow(i))}
                     </div>
                   </div>
@@ -897,10 +897,10 @@ export function ImportView({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums">
-              <span className="text-neutral-600 dark:text-neutral-400">
+              <span className="pk-text-muted">
                 {selectedSummary.count} item dipilih
               </span>
-              <span className="font-bold text-neutral-950 dark:text-neutral-100">
+              <span className="font-bold pk-text">
                 {fmtKcal(selectedSummary.macros.kcal)} kkal · P{' '}
                 {fmtGram(selectedSummary.macros.p)} g · K{' '}
                 {fmtGram(selectedSummary.macros.c)} g · L{' '}
@@ -909,7 +909,7 @@ export function ImportView({
             </div>
 
             {saveError && (
-              <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+              <p className="text-sm font-bold pk-danger-text" role="alert">
                 {saveError}
               </p>
             )}
@@ -920,7 +920,7 @@ export function ImportView({
                   type="button"
                   disabled={saving || checkingDup || selectedSummary.count === 0}
                   onClick={() => executeSave(true)}
-                  className="w-full sm:w-auto min-h-[48px] px-6 bg-neutral-950 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-950 text-sm font-bold disabled:opacity-50"
+                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-bold disabled:opacity-50"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan lagi'}
                 </button>
@@ -929,7 +929,7 @@ export function ImportView({
                   type="button"
                   disabled={saving || checkingDup || selectedSummary.count === 0}
                   onClick={() => executeSave(false)}
-                  className="w-full sm:w-auto min-h-[48px] px-6 bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold disabled:opacity-50"
+                  className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl pk-btn-primary text-sm font-bold disabled:opacity-50"
                 >
                   {checkingDup
                     ? 'Memeriksa...'

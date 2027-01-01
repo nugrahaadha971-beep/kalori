@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Moon, Smartphone, Sun, Utensils, WifiOff } from 'lucide-react';
+import { BarChart3, Bell, Moon, Smartphone, Sun, Utensils, WifiOff } from 'lucide-react';
 import { localDate } from './lib';
 import { TodayView } from './components/TodayView';
 import { HistoryView } from './components/HistoryView';
@@ -105,15 +105,19 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh bg-neutral-50 text-neutral-950 dark:bg-[#0d110f] dark:text-neutral-100 flex flex-col">
-      <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#151b18] border-b-2 border-neutral-950 dark:border-neutral-200 px-4">
-        <div className="max-w-5xl mx-auto h-full flex items-center justify-between gap-4">
+    <div className="min-h-dvh pk-app-bg flex flex-col">
+      <header className="sticky top-0 z-30 h-16 pk-header px-4 md:px-6">
+        <div className="max-w-5xl mx-auto h-full flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => handleOpenDate(localDate())}
-            className="text-lg font-black tracking-tight text-neutral-950 dark:text-neutral-50 whitespace-nowrap shrink-0 min-h-[44px] flex items-center"
+            className="min-h-[44px] flex items-center gap-2 text-lg font-extrabold tracking-tight pk-text whitespace-nowrap shrink-0"
           >
-            Pencatat Kalori
+            <span>Pencatat Kalori</span>
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.65)]"
+            />
           </button>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -121,27 +125,48 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void install()}
-                className="min-h-[44px] px-3 bg-[#15803d] hover:bg-[#166534] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-3 pk-btn-primary text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-[0_0_20px_rgba(16,185,129,0.25)]"
               >
                 <Smartphone className="w-4 h-4" />
-                Pasang
+                <span className="hidden sm:inline">Pasang</span>
               </button>
             )}
             <button
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center border border-neutral-950 dark:border-neutral-300 text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl pk-btn-ghost transition-colors"
             >
-              {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4" />}
             </button>
+            <button
+              type="button"
+              disabled
+              title="Belum tersedia"
+              aria-label="Notifikasi (belum tersedia)"
+              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl pk-surface-alt pk-text-muted opacity-80 cursor-not-allowed"
+            >
+              <Bell className="w-4 h-4" />
+              <span
+                aria-hidden="true"
+                className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400"
+              />
+            </button>
+            <div
+              role="img"
+              title="Belum tersedia"
+              aria-label="Avatar pengguna PK (belum tersedia)"
+              className="w-10 h-10 rounded-full pk-badge-emerald flex items-center justify-center text-xs font-extrabold tracking-tight select-none shrink-0"
+            >
+              PK
+            </div>
           </div>
         </div>
       </header>
 
       {!isOnline && (
         <div
-          className="bg-neutral-950 dark:bg-neutral-100 text-white dark:text-neutral-950 px-4 py-1.5 text-xs font-bold"
+          className="bg-amber-100 text-amber-950 border-b border-amber-300 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-400/25 px-4 py-2 text-xs font-semibold"
           role="status"
         >
           <div className="max-w-5xl mx-auto flex items-center gap-2">
@@ -151,7 +176,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 md:px-6 pt-5 pb-24">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 md:px-6 pt-4 pb-28">
         {tab === 'today' && (
           <TodayView
             selectedDate={selectedDate}
@@ -177,9 +202,9 @@ export default function App() {
 
       <nav
         aria-label="Navigasi utama"
-        className="fixed bottom-0 left-0 right-0 z-30 bg-white dark:bg-[#151b18] border-t-2 border-neutral-950 dark:border-neutral-200 pb-safe"
+        className="fixed bottom-0 left-0 right-0 z-30 pk-nav pb-safe"
       >
-        <div className="max-w-5xl mx-auto grid grid-cols-2 h-16">
+        <div className="max-w-5xl mx-auto grid grid-cols-2 h-16 px-4 md:px-6">
           {(
             [
               { id: 'today', label: 'Hari Ini', Icon: Utensils },
@@ -196,12 +221,16 @@ export default function App() {
                   window.scrollTo({ top: 0 });
                 }}
                 aria-current={active ? 'page' : undefined}
-                className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 text-xs font-bold whitespace-nowrap transition-colors border-t-4 ${
-                  active
-                    ? 'border-[#15803d] dark:border-[#22c55e] text-[#15803d] dark:text-[#22c55e]'
-                    : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100'
+                className={`relative min-h-[44px] h-full flex flex-col items-center justify-center gap-1 text-xs font-bold whitespace-nowrap transition-colors ${
+                  active ? 'pk-accent-text' : 'text-slate-600 dark:text-slate-400 hover:opacity-90'
                 }`}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-14 h-[3px] rounded-full bg-gradient-to-r from-[#10B981] to-[#34D399] shadow-[0_0_20px_rgba(16,185,129,0.55)]"
+                  />
+                )}
                 <Icon className="w-5 h-5" />
                 <span>{label}</span>
               </button>

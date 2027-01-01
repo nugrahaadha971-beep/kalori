@@ -16,6 +16,7 @@ import type { Macro } from '../types';
 import { dateRangeEndingAt, fmtDateShort, fmtGram, fmtKcal, shiftDate } from '../ui';
 import { useBackClose } from '../useBackStack';
 import { usePWAInstall } from '../usePWAInstall';
+import { FastingHistorySection } from './FastingHistorySection';
 
 interface HistoryViewProps {
   theme: 'light' | 'dark';
@@ -34,12 +35,13 @@ const ACTIVITY_OPTIONS = [
 interface RestorePreview {
   text: string;
   fileName: string;
-  schemaVersion: 1 | 2 | 3 | 4;
+  schemaVersion: 1 | 2 | 3 | 4 | 5;
   foodLogs: number;
   dailyTargets: number;
   importHistory: number;
   favorites: number;
   weights: number;
+  fasts: number;
 }
 
 export function HistoryView({
@@ -269,9 +271,10 @@ export function HistoryView({
         (parsed.schemaVersion !== 1 &&
           parsed.schemaVersion !== 2 &&
           parsed.schemaVersion !== 3 &&
-          parsed.schemaVersion !== 4)
+          parsed.schemaVersion !== 4 &&
+          parsed.schemaVersion !== 5)
       ) {
-        setBackupErr('File bukan backup Pencatat Kalori versi 1, 2, 3, atau 4 yang valid.');
+        setBackupErr('File bukan backup Pencatat Kalori versi 1, 2, 3, 4, atau 5 yang valid.');
         return;
       }
       setRestorePreview({
@@ -283,6 +286,7 @@ export function HistoryView({
         importHistory: Array.isArray(parsed.importHistory) ? parsed.importHistory.length : 0,
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites.length : 0,
         weights: Array.isArray(parsed.weights) ? parsed.weights.length : 0,
+        fasts: Array.isArray(parsed.fasts) ? parsed.fasts.length : 0,
       });
       setRestoreMode('merge');
     } catch {
@@ -442,21 +446,21 @@ export function HistoryView({
   );
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+    <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
       {/* Kolom Kiri: Grafik Riwayat + Rata-rata + Aplikasi */}
       <section className="md:col-span-7 flex flex-col gap-5">
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
+        <div className="pk-card rounded-2xl p-4 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pk-divider pb-3">
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
+              <h1 className="text-xl font-extrabold tracking-tight pk-text leading-tight">
                 Riwayat Kalori
               </h1>
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 tabular-nums">
+              <p className="text-xs pk-text-muted mt-1 tabular-nums">
                 {allLogs?.length ?? 0} catatan · {favoriteCount ?? 0} favorit · {importCount ?? 0} riwayat impor
               </p>
             </div>
 
-            <div className="grid grid-cols-2 border border-neutral-950 dark:border-neutral-300 shrink-0">
+            <div className="grid grid-cols-2 gap-1 pk-surface-alt p-1 rounded-xl shrink-0">
               {([7, 30] as const).map((w) => (
                 <button
                   key={w}
@@ -465,10 +469,10 @@ export function HistoryView({
                     setDaysWindow(w);
                     setSelectedDay(null);
                   }}
-                  className={`min-h-[44px] px-4 text-xs font-bold whitespace-nowrap ${
+                  className={`min-h-[44px] px-4 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                     daysWindow === w
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'text-neutral-800 dark:text-neutral-200'
+                      ? 'pk-btn-primary'
+                      : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
                   {w} hari
@@ -496,14 +500,14 @@ export function HistoryView({
                       y1={y}
                       y2={y}
                       stroke="currentColor"
-                      className="text-neutral-200 dark:text-neutral-800"
+                      className="text-slate-200 dark:text-white/10"
                       strokeWidth="1"
                     />
                     <text
                       x={padL - 6}
                       y={y + 4}
                       textAnchor="end"
-                      className="fill-neutral-500 dark:fill-neutral-400 text-[10px] tabular-nums"
+                      className="fill-slate-500 dark:fill-slate-400 text-[10px] tabular-nums"
                     >
                       {fmtKcal(val)}
                     </text>
@@ -539,10 +543,12 @@ export function HistoryView({
                         y={y}
                         width={barW}
                         height={barH}
+                        rx={3}
+                        ry={3}
                         className={
                           over
-                            ? 'fill-neutral-950 dark:fill-neutral-100'
-                            : 'fill-[#15803d] dark:fill-[#22c55e]'
+                            ? 'fill-[#F97066]'
+                            : 'fill-emerald-500 dark:fill-emerald-400'
                         }
                         stroke={isSelected ? 'currentColor' : 'none'}
                         strokeWidth={isSelected ? 2 : 0}
@@ -554,8 +560,9 @@ export function HistoryView({
                         y1={padT + plotH - 1}
                         y2={padT + plotH - 1}
                         stroke="currentColor"
-                        className="text-neutral-300 dark:text-neutral-700"
+                        className="text-slate-300 dark:text-white/15"
                         strokeWidth="2"
+                        strokeLinecap="round"
                       />
                     )}
                     {showTick && (
@@ -565,8 +572,8 @@ export function HistoryView({
                         textAnchor="middle"
                         className={`text-[10px] tabular-nums ${
                           isSelected
-                            ? 'fill-neutral-950 dark:fill-neutral-50 font-bold'
-                            : 'fill-neutral-500 dark:fill-neutral-400'
+                            ? 'fill-emerald-700 dark:fill-emerald-300 font-bold'
+                            : 'fill-slate-500 dark:fill-slate-400'
                         }`}
                       >
                         {pt.date.slice(8)}/{pt.date.slice(5, 7)}
@@ -582,7 +589,7 @@ export function HistoryView({
                   d={targetStepPath}
                   fill="none"
                   stroke="currentColor"
-                  className="text-neutral-950 dark:text-neutral-100"
+                  className="text-slate-700 dark:text-slate-200"
                   strokeWidth="2"
                   strokeDasharray="5 4"
                 />
@@ -590,34 +597,34 @@ export function HistoryView({
             </svg>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pk-text-muted">
             <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-3 h-3 bg-[#15803d] dark:bg-[#22c55e]" />
+              <span className="inline-block w-3 h-3 rounded-sm bg-emerald-500 dark:bg-emerald-400" />
               Sesuai target
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-3 h-3 bg-neutral-950 dark:bg-neutral-100" />
+              <span className="inline-block w-3 h-3 rounded-sm bg-[#F97066]" />
               Melebihi target
             </span>
             {targetStepPath && (
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-4 border-t-2 border-dashed border-neutral-950 dark:border-neutral-100" />
+                <span className="inline-block w-4 border-t-2 border-dashed border-slate-700 dark:border-slate-200" />
                 Garis target
               </span>
             )}
           </div>
 
           {activePoint && (
-            <div className="border border-neutral-950 dark:border-neutral-300 bg-neutral-50 dark:bg-[#0d110f] p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="pk-surface-alt rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="tabular-nums">
-                <div className="text-sm font-black text-neutral-950 dark:text-neutral-100">
+                <div className="text-sm font-extrabold pk-text">
                   {fmtDateShort(activePoint.date)} ·{' '}
                   {activePoint.hasLog
                     ? `${fmtKcal(activePoint.macros.kcal)} kkal`
                     : 'Tidak ada catatan'}
                 </div>
                 {activePoint.hasLog && (
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                  <div className="text-xs pk-text-muted">
                     P {fmtGram(activePoint.macros.p)} g · K{' '}
                     {fmtGram(activePoint.macros.c)} g · L{' '}
                     {fmtGram(activePoint.macros.f)} g
@@ -630,7 +637,7 @@ export function HistoryView({
               <button
                 type="button"
                 onClick={() => onOpenDate(activePoint.date)}
-                className="min-h-[44px] px-3 border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-200 dark:hover:bg-neutral-800 whitespace-nowrap"
+                className="min-h-[44px] px-3.5 rounded-xl pk-btn-ghost text-xs font-bold whitespace-nowrap"
               >
                 Buka tanggal ini
               </button>
@@ -638,44 +645,44 @@ export function HistoryView({
           )}
 
           {/* Rata-rata hanya dari hari tercatat */}
-          <div className="border-t-2 border-neutral-950 dark:border-neutral-200 pt-3">
-            <div className="flex items-baseline justify-between gap-2 mb-2">
-              <h2 className="text-sm font-black text-neutral-950 dark:text-neutral-50">
+          <div className="border-t pk-divider pt-3">
+            <div className="flex items-baseline justify-between gap-2 mb-2.5">
+              <h2 className="text-sm font-extrabold pk-text">
                 Rata-rata Harian ({daysWindow} hari)
               </h2>
-              <span className="text-xs text-neutral-600 dark:text-neutral-400 tabular-nums">
+              <span className="text-xs pk-text-muted tabular-nums">
                 Dari {chartData.loggedCount} hari tercatat
               </span>
             </div>
             {chartData.avgMacros ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Kalori</div>
-                  <div className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+                <div className="pk-surface-alt rounded-xl p-2.5">
+                  <div className="text-xs pk-text-muted">Kalori</div>
+                  <div className="text-lg font-extrabold pk-text mt-0.5">
                     {fmtKcal(chartData.avgMacros.kcal)}
                   </div>
                 </div>
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Protein</div>
-                  <div className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+                <div className="pk-surface-alt rounded-xl p-2.5">
+                  <div className="text-xs text-sky-700 dark:text-sky-400 font-semibold">Protein</div>
+                  <div className="text-lg font-extrabold pk-text mt-0.5">
                     {fmtGram(chartData.avgMacros.p)} g
                   </div>
                 </div>
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Karbo</div>
-                  <div className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+                <div className="pk-surface-alt rounded-xl p-2.5">
+                  <div className="text-xs text-amber-700 dark:text-amber-400 font-semibold">Karbo</div>
+                  <div className="text-lg font-extrabold pk-text mt-0.5">
                     {fmtGram(chartData.avgMacros.c)} g
                   </div>
                 </div>
-                <div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Lemak</div>
-                  <div className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+                <div className="pk-surface-alt rounded-xl p-2.5">
+                  <div className="text-xs text-rose-700 dark:text-rose-400 font-semibold">Lemak</div>
+                  <div className="text-lg font-extrabold pk-text mt-0.5">
                     {fmtGram(chartData.avgMacros.f)} g
                   </div>
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              <p className="text-sm pk-text-muted">
                 Belum ada hari dengan catatan dalam {daysWindow} hari terakhir.
               </p>
             )}
@@ -683,13 +690,13 @@ export function HistoryView({
         </div>
 
         {/* Berat Badan */}
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-neutral-950 dark:border-neutral-200 pb-3">
+        <div className="pk-card rounded-2xl p-4 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pk-divider pb-3">
             <div>
-              <h2 className="text-xl font-black tracking-tight text-neutral-950 dark:text-neutral-50 leading-none">
+              <h2 className="text-lg font-extrabold tracking-tight pk-text leading-tight">
                 Berat Badan
               </h2>
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 tabular-nums">
+              <p className="text-xs pk-text-muted mt-1 tabular-nums">
                 {weightChart.latest
                   ? `Terakhir ${fmtGram(weightChart.latest.kg)} kg (${fmtDateShort(weightChart.latest.date)})`
                   : 'Belum ada catatan berat badan'}
@@ -698,16 +705,16 @@ export function HistoryView({
                   : ''}
               </p>
             </div>
-            <div className="grid grid-cols-2 border border-neutral-950 dark:border-neutral-300 shrink-0">
+            <div className="grid grid-cols-2 gap-1 pk-surface-alt p-1 rounded-xl shrink-0">
               {([30, 90] as const).map((w) => (
                 <button
                   key={w}
                   type="button"
                   onClick={() => setWeightWindow(w)}
-                  className={`min-h-[44px] px-3 text-xs font-bold whitespace-nowrap ${
+                  className={`min-h-[44px] px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                     weightWindow === w
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'text-neutral-800 dark:text-neutral-200'
+                      ? 'pk-btn-primary'
+                      : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
                   {w} hari
@@ -720,7 +727,7 @@ export function HistoryView({
             <div className="sm:col-span-5">
               <label
                 htmlFor="weight-date"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Tanggal
               </label>
@@ -729,13 +736,13 @@ export function HistoryView({
                 type="date"
                 value={weightDate}
                 onChange={(e) => setWeightDate(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div className="sm:col-span-4">
               <label
                 htmlFor="weight-kg"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Berat (kg)
               </label>
@@ -746,24 +753,24 @@ export function HistoryView({
                 placeholder="20–400"
                 value={weightInput}
                 onChange={(e) => setWeightInput(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="sm:col-span-3 min-h-[44px] px-3 bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold whitespace-nowrap"
+              className="sm:col-span-3 min-h-[44px] px-3 rounded-xl pk-btn-primary text-sm font-bold whitespace-nowrap"
             >
               Simpan
             </button>
           </form>
 
           {weightErr && (
-            <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+            <p className="text-sm font-bold pk-danger-text" role="alert">
               {weightErr}
             </p>
           )}
           {weightMsg && (
-            <p className="text-xs font-bold text-[#15803d] dark:text-[#22c55e]" role="status">
+            <p className="text-xs font-bold pk-accent-text" role="status">
               {weightMsg}
             </p>
           )}
@@ -788,14 +795,14 @@ export function HistoryView({
                           y1={y}
                           y2={y}
                           stroke="currentColor"
-                          className="text-neutral-200 dark:text-neutral-800"
+                          className="text-slate-200 dark:text-white/10"
                           strokeWidth="1"
                         />
                         <text
                           x={weightChart.wPadL - 6}
                           y={y + 4}
                           textAnchor="end"
-                          className="fill-neutral-500 dark:fill-neutral-400 text-[10px] tabular-nums"
+                          className="fill-slate-500 dark:fill-slate-400 text-[10px] tabular-nums"
                         >
                           {fmtGram(val)}
                         </text>
@@ -807,7 +814,7 @@ export function HistoryView({
                     <polyline
                       fill="none"
                       stroke="currentColor"
-                      className="text-neutral-400 dark:text-neutral-600"
+                      className="text-slate-400 dark:text-slate-500"
                       strokeWidth="1.5"
                       points={weightChart.linePoints}
                     />
@@ -819,8 +826,9 @@ export function HistoryView({
                       d={d}
                       fill="none"
                       stroke="currentColor"
-                      className="text-[#15803d] dark:text-[#22c55e]"
+                      className="text-emerald-500 dark:text-emerald-400"
                       strokeWidth="2.5"
+                      strokeLinecap="round"
                     />
                   ))}
 
@@ -836,7 +844,7 @@ export function HistoryView({
                             cx={weightChart.xAt(i)}
                             cy={weightChart.yAt(pt.kg)}
                             r="3.5"
-                            className="fill-neutral-950 dark:fill-neutral-100"
+                            className="fill-slate-800 dark:fill-white"
                           >
                             <title>{`${pt.date}: ${fmtGram(pt.kg)} kg`}</title>
                           </circle>
@@ -846,7 +854,7 @@ export function HistoryView({
                             x={weightChart.xAt(i)}
                             y={weightChart.wSvgH - 8}
                             textAnchor="middle"
-                            className="fill-neutral-500 dark:fill-neutral-400 text-[10px] tabular-nums"
+                            className="fill-slate-500 dark:fill-slate-400 text-[10px] tabular-nums"
                           >
                             {pt.date.slice(8)}/{pt.date.slice(5, 7)}
                           </text>
@@ -857,43 +865,43 @@ export function HistoryView({
                 </svg>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pk-text-muted">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-neutral-950 dark:bg-neutral-100" />
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-slate-800 dark:bg-white" />
                   Berat harian
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-4 border-t-[3px] border-[#15803d] dark:border-[#22c55e]" />
+                  <span className="inline-block w-4 border-t-[3px] border-emerald-500 dark:border-emerald-400 rounded-full" />
                   Rata-rata 7 hari
                 </span>
               </div>
             </>
           ) : (
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            <p className="text-sm pk-text-muted">
               Belum ada data berat badan dalam {weightWindow} hari terakhir.
             </p>
           )}
 
           {weightChart.recentInWindow.length > 0 && (
-            <div className="border-t border-neutral-300 dark:border-neutral-700 pt-2">
-              <div className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">
+            <div className="border-t pk-divider pt-2.5">
+              <div className="text-xs font-semibold pk-text-secondary mb-1">
                 Catatan {weightWindow} hari terakhir
               </div>
-              <ul className="max-h-52 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800 text-xs tabular-nums">
+              <ul className="max-h-52 overflow-y-auto divide-y pk-divider text-xs tabular-nums">
                 {weightChart.recentInWindow.map((w) => (
                   <li key={w.date} className="flex items-center justify-between gap-2 py-1">
-                    <span className="text-neutral-600 dark:text-neutral-400">
+                    <span className="pk-text-muted">
                       {fmtDateShort(w.date)} ({w.date})
                     </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-neutral-950 dark:text-neutral-100">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-sm pk-text">
                         {fmtGram(w.kg)} kg
                       </span>
                       <button
                         type="button"
                         onClick={() => void handleDeleteWeight(w.date)}
                         aria-label={`Hapus berat badan ${w.date}`}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100"
+                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center pk-text-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -905,13 +913,16 @@ export function HistoryView({
           )}
         </div>
 
+        {/* Riwayat Puasa 30 Hari */}
+        <FastingHistorySection />
+
         {/* Backup & Restore */}
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-4">
-          <div className="border-b-2 border-neutral-950 dark:border-neutral-200 pb-2">
-            <h2 className="text-lg font-black text-neutral-950 dark:text-neutral-50">
+        <div className="pk-card rounded-2xl p-4 flex flex-col gap-4">
+          <div className="border-b pk-divider pb-3">
+            <h2 className="text-lg font-extrabold tracking-tight pk-text">
               Backup & Restore
             </h2>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
+            <p className="text-xs pk-text-muted mt-0.5">
               Semua data tersimpan lokal di browser ini. Simpan file backup secara berkala.
             </p>
           </div>
@@ -920,18 +931,18 @@ export function HistoryView({
             <button
               type="button"
               onClick={handleExport}
-              className="min-h-[48px] px-4 border-2 border-neutral-950 dark:border-neutral-200 text-sm font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl pk-btn-ghost text-sm font-bold flex items-center justify-center gap-2"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4 pk-accent-text" />
               Export JSON
             </button>
 
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="min-h-[48px] px-4 border-2 border-neutral-950 dark:border-neutral-200 text-sm font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl pk-btn-ghost text-sm font-bold flex items-center justify-center gap-2"
             >
-              <Upload className="w-4 h-4" />
+              <Upload className="w-4 h-4 pk-accent-text" />
               Pilih file backup
             </button>
             <input
@@ -944,43 +955,44 @@ export function HistoryView({
           </div>
 
           {backupMsg && (
-            <p className="text-sm font-bold text-[#15803d] dark:text-[#22c55e]" role="status">
+            <p className="text-sm font-bold pk-accent-text" role="status">
               {backupMsg}
             </p>
           )}
           {backupErr && (
-            <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+            <p className="text-sm font-bold pk-danger-text" role="alert">
               {backupErr}
             </p>
           )}
 
           {restorePreview && (
-            <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-neutral-50 dark:bg-[#0d110f] p-4 flex flex-col gap-3">
+            <div className="pk-surface-alt rounded-xl border pk-divider p-4 flex flex-col gap-3">
               <div>
-                <div className="text-sm font-black text-neutral-950 dark:text-neutral-100">
+                <div className="text-sm font-extrabold pk-text">
                   Konfirmasi Restore: {restorePreview.fileName}
                 </div>
-                <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-1 tabular-nums">
+                <p className="text-xs pk-text-secondary mt-1 tabular-nums">
                   Versi {restorePreview.schemaVersion} · {restorePreview.foodLogs} catatan makanan · {restorePreview.dailyTargets} target · {restorePreview.importHistory} riwayat impor
-                  {restorePreview.schemaVersion === 2 ||
-                  restorePreview.schemaVersion === 3 ||
-                  restorePreview.schemaVersion === 4
+                  {restorePreview.schemaVersion >= 2
                     ? ` · ${restorePreview.favorites} favorit`
                     : ''}
-                  {restorePreview.schemaVersion === 4
+                  {restorePreview.schemaVersion >= 4
                     ? ` · ${restorePreview.weights} berat badan`
+                    : ''}
+                  {restorePreview.schemaVersion === 5
+                    ? ` · ${restorePreview.fasts} catatan puasa`
                     : ''}
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 border border-neutral-950 dark:border-neutral-300">
+              <div className="grid grid-cols-2 gap-1.5 pk-card p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setRestoreMode('merge')}
-                  className={`min-h-[44px] text-sm font-bold ${
+                  className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
                     restoreMode === 'merge'
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'text-neutral-800 dark:text-neutral-200'
+                      ? 'pk-btn-primary'
+                      : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
                   Gabung
@@ -988,10 +1000,10 @@ export function HistoryView({
                 <button
                   type="button"
                   onClick={() => setRestoreMode('replace')}
-                  className={`min-h-[44px] text-sm font-bold ${
+                  className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
                     restoreMode === 'replace'
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'text-neutral-800 dark:text-neutral-200'
+                      ? 'bg-red-600 text-white'
+                      : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
                   Ganti semua
@@ -999,7 +1011,7 @@ export function HistoryView({
               </div>
 
               {restoreMode === 'replace' && (
-                <div className="flex items-start gap-2 text-xs font-bold text-neutral-950 dark:text-neutral-100">
+                <div className="pk-danger-box rounded-xl p-3 flex items-start gap-2 text-xs font-semibold">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     Perhatian: semua data saat ini di perangkat akan dihapus dan diganti dengan isi file backup.
@@ -1011,7 +1023,7 @@ export function HistoryView({
                 <button
                   type="button"
                   onClick={() => setRestorePreview(null)}
-                  className="min-h-[44px] px-4 border border-neutral-400 dark:border-neutral-600 text-sm font-bold text-neutral-900 dark:text-neutral-100"
+                  className="min-h-[44px] px-4 rounded-xl pk-btn-ghost text-sm font-bold"
                 >
                   Batal
                 </button>
@@ -1019,10 +1031,10 @@ export function HistoryView({
                   type="button"
                   disabled={restoring}
                   onClick={handleConfirmRestore}
-                  className={`min-h-[44px] px-5 text-sm font-bold disabled:opacity-50 ${
+                  className={`min-h-[44px] px-5 rounded-xl text-sm font-bold disabled:opacity-50 ${
                     restoreMode === 'replace'
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'bg-[#15803d] hover:bg-[#166534] text-white'
+                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : 'pk-btn-primary'
                   }`}
                 >
                   {restoring
@@ -1037,12 +1049,12 @@ export function HistoryView({
         </div>
 
         {/* Tampilan & Instalasi */}
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="pk-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-black text-neutral-950 dark:text-neutral-50">
+            <h2 className="text-base font-extrabold pk-text">
               Tampilan & Aplikasi
             </h2>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs pk-text-muted mt-0.5">
               Mode {theme === 'dark' ? 'gelap' : 'terang'} aktif
               {isInstalled ? ' · Terpasang sebagai aplikasi' : ''}
             </p>
@@ -1051,16 +1063,16 @@ export function HistoryView({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="min-h-[44px] px-4 border border-neutral-950 dark:border-neutral-300 text-sm font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-2"
+              className="min-h-[44px] px-4 rounded-xl pk-btn-ghost text-sm font-bold flex items-center gap-2"
             >
               {theme === 'dark' ? (
                 <>
-                  <Sun className="w-4 h-4" />
+                  <Sun className="w-4 h-4 text-amber-400" />
                   Mode Terang
                 </>
               ) : (
                 <>
-                  <Moon className="w-4 h-4" />
+                  <Moon className="w-4 h-4 pk-accent-text" />
                   Mode Gelap
                 </>
               )}
@@ -1070,7 +1082,7 @@ export function HistoryView({
               <button
                 type="button"
                 onClick={() => void install()}
-                className="min-h-[44px] px-4 bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold flex items-center gap-2"
+                className="min-h-[44px] px-4 rounded-xl pk-btn-primary text-sm font-bold flex items-center gap-2"
               >
                 <Smartphone className="w-4 h-4" />
                 Pasang Aplikasi
@@ -1081,7 +1093,7 @@ export function HistoryView({
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(true)}
-                className="min-h-[44px] px-4 border border-[#15803d] dark:border-[#22c55e] text-[#15803d] dark:text-[#22c55e] text-sm font-bold flex items-center gap-2"
+                className="min-h-[44px] px-4 rounded-xl pk-btn-ai text-sm font-bold flex items-center gap-2"
               >
                 <Smartphone className="w-4 h-4" />
                 Pasang di iOS
@@ -1095,13 +1107,13 @@ export function HistoryView({
       <section className="md:col-span-5 flex flex-col gap-5">
         <form
           onSubmit={handleSaveTarget}
-          className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-3"
+          className="pk-card rounded-2xl p-4 flex flex-col gap-3"
         >
-          <div className="border-b-4 border-neutral-950 dark:border-neutral-200 pb-2">
-            <h2 className="text-xl font-black text-neutral-950 dark:text-neutral-50">
+          <div className="border-b pk-divider pb-3">
+            <h2 className="text-lg font-extrabold tracking-tight pk-text">
               Target Harian
             </h2>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5 tabular-nums">
+            <p className="text-xs pk-text-muted mt-0.5 tabular-nums">
               Disimpan berlaku mulai hari ini ({today}).
             </p>
           </div>
@@ -1110,7 +1122,7 @@ export function HistoryView({
             <div>
               <label
                 htmlFor="t-kcal"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Kalori (kkal)
               </label>
@@ -1121,13 +1133,13 @@ export function HistoryView({
                 value={targetKcal}
                 onChange={(e) => setTargetKcal(e.target.value)}
                 placeholder="2000"
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm font-bold tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="t-p"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Protein (g)
               </label>
@@ -1138,13 +1150,13 @@ export function HistoryView({
                 value={targetP}
                 onChange={(e) => setTargetP(e.target.value)}
                 placeholder="120"
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="t-c"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Karbohidrat (g)
               </label>
@@ -1155,13 +1167,13 @@ export function HistoryView({
                 value={targetC}
                 onChange={(e) => setTargetC(e.target.value)}
                 placeholder="220"
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="t-f"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Lemak (g)
               </label>
@@ -1172,41 +1184,41 @@ export function HistoryView({
                 value={targetF}
                 onChange={(e) => setTargetF(e.target.value)}
                 placeholder="65"
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
           </div>
 
           {targetErr && (
-            <p className="text-sm font-bold text-red-700 dark:text-red-400" role="alert">
+            <p className="text-sm font-bold pk-danger-text" role="alert">
               {targetErr}
             </p>
           )}
           {targetMsg && (
-            <p className="text-xs font-bold text-[#15803d] dark:text-[#22c55e]" role="status">
+            <p className="text-xs font-bold pk-accent-text" role="status">
               {targetMsg}
             </p>
           )}
 
           <button
             type="submit"
-            className="w-full min-h-[48px] bg-[#15803d] hover:bg-[#166534] text-white text-sm font-bold"
+            className="w-full min-h-[48px] rounded-xl pk-btn-primary text-sm font-bold"
           >
             Simpan target
           </button>
 
           {sortedTargets.length > 0 && (
-            <div className="pt-2 border-t border-neutral-300 dark:border-neutral-700">
-              <div className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1.5">
+            <div className="pt-3 border-t pk-divider">
+              <div className="text-xs font-semibold pk-text-secondary mb-1.5">
                 Riwayat target
               </div>
-              <ul className="divide-y divide-neutral-200 dark:divide-neutral-800 text-xs tabular-nums">
+              <ul className="divide-y pk-divider text-xs tabular-nums">
                 {sortedTargets.slice(0, 5).map((t) => (
                   <li key={t.effectiveFrom} className="py-1.5 flex justify-between gap-2">
-                    <span className="text-neutral-600 dark:text-neutral-400">
+                    <span className="pk-text-muted">
                       {t.effectiveFrom}
                     </span>
-                    <span className="font-bold text-neutral-950 dark:text-neutral-100">
+                    <span className="font-bold pk-text">
                       {fmtKcal(t.kcal)} kkal · P{t.proteinG} K{t.carbsG} L{t.fatG}
                     </span>
                   </li>
@@ -1217,26 +1229,26 @@ export function HistoryView({
         </form>
 
         {/* Kalkulator TDEE */}
-        <div className="border-2 border-neutral-950 dark:border-neutral-200 bg-white dark:bg-[#151b18] p-4 flex flex-col gap-3">
-          <div className="border-b-2 border-neutral-950 dark:border-neutral-200 pb-2">
-            <h2 className="text-lg font-black text-neutral-950 dark:text-neutral-50">
+        <div className="pk-card rounded-2xl p-4 flex flex-col gap-3">
+          <div className="border-b pk-divider pb-3">
+            <h2 className="text-lg font-extrabold tracking-tight pk-text">
               Kalkulator TDEE
             </h2>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs pk-text-muted mt-0.5">
               Perkiraan kebutuhan energi harian (Mifflin-St Jeor).
             </p>
           </div>
 
-          <div className="grid grid-cols-2 border border-neutral-950 dark:border-neutral-300">
+          <div className="grid grid-cols-2 gap-1.5 pk-surface-alt p-1 rounded-xl">
             {(['pria', 'wanita'] as const).map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setSex(s)}
-                className={`min-h-[44px] text-sm font-bold ${
+                className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
                   sex === s
-                    ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                    : 'text-neutral-800 dark:text-neutral-200'
+                    ? 'pk-btn-primary'
+                    : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
                 {s === 'pria' ? 'Pria' : 'Wanita'}
@@ -1248,7 +1260,7 @@ export function HistoryView({
             <div>
               <label
                 htmlFor="tdee-kg"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Berat (kg)
               </label>
@@ -1258,13 +1270,13 @@ export function HistoryView({
                 inputMode="decimal"
                 value={kg}
                 onChange={(e) => setKg(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="tdee-cm"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Tinggi (cm)
               </label>
@@ -1274,13 +1286,13 @@ export function HistoryView({
                 inputMode="decimal"
                 value={cm}
                 onChange={(e) => setCm(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="tdee-age"
-                className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+                className="block text-xs font-semibold pk-text-secondary mb-1"
               >
                 Usia (th)
               </label>
@@ -1290,7 +1302,7 @@ export function HistoryView({
                 inputMode="numeric"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
               />
             </div>
           </div>
@@ -1298,7 +1310,7 @@ export function HistoryView({
           <div>
             <label
               htmlFor="tdee-act"
-              className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1"
+              className="block text-xs font-semibold pk-text-secondary mb-1"
             >
               Tingkat aktivitas
             </label>
@@ -1306,7 +1318,7 @@ export function HistoryView({
               id="tdee-act"
               value={activity}
               onChange={(e) => setActivity(Number(e.target.value))}
-              className="w-full min-h-[44px] border border-neutral-950 dark:border-neutral-400 bg-white dark:bg-[#0d110f] text-neutral-950 dark:text-neutral-100 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#15803d]"
+              className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm focus:outline-none"
             >
               {ACTIVITY_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -1317,12 +1329,12 @@ export function HistoryView({
           </div>
 
           {calculatedTdee !== null && (
-            <div className="border-t-2 border-neutral-950 dark:border-neutral-200 pt-3 flex flex-col gap-3">
+            <div className="border-t pk-divider pt-3 flex flex-col gap-3">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                <span className="text-xs font-semibold pk-text-secondary">
                   Estimasi TDEE
                 </span>
-                <span className="text-3xl font-black tabular-nums text-[#15803d] dark:text-[#22c55e]">
+                <span className="text-2xl sm:text-3xl font-extrabold tabular-nums pk-accent-text">
                   {fmtKcal(calculatedTdee)} kkal
                 </span>
               </div>
@@ -1330,21 +1342,21 @@ export function HistoryView({
                 <button
                   type="button"
                   onClick={() => applyTdeeToForm(-400)}
-                  className="min-h-[44px] border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  className="min-h-[44px] px-1 rounded-xl pk-btn-ghost text-xs font-bold"
                 >
                   Defisit (-400)
                 </button>
                 <button
                   type="button"
                   onClick={() => applyTdeeToForm(0)}
-                  className="min-h-[44px] border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  className="min-h-[44px] px-1 rounded-xl pk-btn-ghost text-xs font-bold"
                 >
                   Tetap
                 </button>
                 <button
                   type="button"
                   onClick={() => applyTdeeToForm(300)}
-                  className="min-h-[44px] border border-neutral-950 dark:border-neutral-300 text-xs font-bold text-neutral-950 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  className="min-h-[44px] px-1 rounded-xl pk-btn-ghost text-xs font-bold"
                 >
                   Surplus (+300)
                 </button>
@@ -1356,26 +1368,26 @@ export function HistoryView({
 
       {showIOSGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setShowIOSGuide(false)}
         >
           <div
-            className="w-full max-w-sm bg-white dark:bg-[#151b18] border-2 border-neutral-950 dark:border-neutral-200 p-5 flex flex-col gap-3"
+            className="w-full max-w-sm pk-modal rounded-2xl p-5 flex flex-col gap-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-black text-neutral-950 dark:text-neutral-50">
+            <h3 className="text-lg font-extrabold tracking-tight pk-text">
               Pasang di iPhone / iPad
             </h3>
-            <p className="text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">
-              1. Ketuk ikon <strong>Bagikan</strong> di bilah Safari.<br />
-              2. Gulir ke bawah lalu pilih <strong>Tambahkan ke Layar Utama</strong>.
+            <p className="text-sm pk-text-secondary leading-relaxed">
+              1. Ketuk ikon <strong className="pk-text">Bagikan</strong> di bilah Safari.<br />
+              2. Gulir ke bawah lalu pilih <strong className="pk-text">Tambahkan ke Layar Utama</strong>.
             </p>
             <button
               type="button"
               onClick={() => setShowIOSGuide(false)}
-              className="min-h-[44px] w-full bg-[#15803d] text-white text-sm font-bold"
+              className="min-h-[44px] w-full rounded-xl pk-btn-primary text-sm font-bold"
             >
               Tutup
             </button>
