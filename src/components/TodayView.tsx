@@ -78,7 +78,7 @@ interface TodayViewProps {
 
 interface EditorState {
   mode: 'create' | 'edit';
-  createTab: 'manual' | 'favorite';
+  createTab: 'manual' | 'favorite' | 'ai';
   editTab: 'portion' | 'correct';
   log?: FoodLog;
   name: string;
@@ -206,6 +206,7 @@ export function TodayView({
   const favorites = useLiveQuery(() => db.favorites.orderBy('name').toArray(), []);
 
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [aiTabVisited, setAiTabVisited] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [favMessage, setFavMessage] = useState<string | null>(null);
   const [favSearch, setFavSearch] = useState('');
@@ -321,11 +322,12 @@ export function TodayView({
     return (favorites ?? []).find((f) => f.id === selectedFavId) ?? null;
   }, [favorites, selectedFavId]);
 
-  const openCreate = (meal: Meal = 'breakfast', tab: 'manual' | 'favorite' = 'manual') => {
+  const openCreate = (meal: Meal = 'breakfast', tab: 'manual' | 'favorite' | 'ai' = 'manual') => {
     setFormError(null);
     setFavMessage(null);
     setFavSearch('');
     setSelectedFavId(null);
+    setAiTabVisited(tab === 'ai');
     setEditor({
       mode: 'create',
       createTab: tab,
@@ -345,6 +347,7 @@ export function TodayView({
     const cur = nutrition(log);
     setFormError(null);
     setFavMessage(null);
+    setAiTabVisited(false);
     setEditor({
       mode: 'edit',
       createTab: 'manual',
@@ -692,7 +695,7 @@ export function TodayView({
 
   const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editor || saving) return;
+    if (!editor || saving || (editor.mode === 'create' && editor.createTab === 'ai')) return;
     setFormError(null);
 
     const gramsVal = parseNum(editor.grams);
@@ -2027,7 +2030,11 @@ export function TodayView({
           <form
             onSubmit={handleSaveEditor}
             onClick={(e) => e.stopPropagation()}
-            className="w-full md:max-w-lg pk-modal rounded-t-3xl md:rounded-2xl p-5 pb-safe max-h-[92dvh] overflow-y-auto flex flex-col gap-4"
+            className={`w-full pk-modal rounded-t-3xl md:rounded-2xl p-5 pb-safe max-h-[92dvh] overflow-y-auto flex flex-col gap-4 ${
+              editor.mode === 'create' && editor.createTab === 'ai'
+                ? 'md:max-w-2xl'
+                : 'md:max-w-lg'
+            }`}
           >
             <div className="flex items-center justify-between gap-3 border-b pk-divider pb-3">
               <h2
@@ -2047,14 +2054,20 @@ export function TodayView({
             </div>
 
             {editor.mode === 'create' && (
-              <div className="grid grid-cols-2 gap-1.5 pk-surface-alt p-1 rounded-xl">
+              <div
+                className="grid grid-cols-3 gap-1 pk-surface-alt p-1 rounded-xl"
+                role="tablist"
+                aria-label="Metode tambah makanan"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={editor.createTab === 'manual'}
                   onClick={() => {
                     setFormError(null);
                     setEditor({ ...editor, createTab: 'manual' });
                   }}
-                  className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
+                  className={`min-h-[44px] px-1 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
                     editor.createTab === 'manual'
                       ? 'pk-btn-primary'
                       : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
@@ -2064,17 +2077,36 @@ export function TodayView({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={editor.createTab === 'favorite'}
                   onClick={() => {
                     setFormError(null);
                     setEditor({ ...editor, createTab: 'favorite' });
                   }}
-                  className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
+                  className={`min-h-[44px] px-1 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
                     editor.createTab === 'favorite'
                       ? 'pk-btn-primary'
                       : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
-                  Dari Favorit ({favorites?.length ?? 0})
+                  Favorit ({favorites?.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editor.createTab === 'ai'}
+                  onClick={() => {
+                    setFormError(null);
+                    setAiTabVisited(true);
+                    setEditor({ ...editor, createTab: 'ai' });
+                  }}
+                  className={`min-h-[44px] px-1 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                    editor.createTab === 'ai'
+                      ? 'pk-btn-primary'
+                      : 'pk-text-secondary hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  AI
                 </button>
               </div>
             )}
@@ -2128,28 +2160,55 @@ export function TodayView({
               </div>
             )}
 
-            <div>
-              <label
-                htmlFor="editor-meal"
-                className="block text-xs font-semibold pk-text-secondary mb-1"
-              >
-                Waktu makan
-              </label>
-              <select
-                id="editor-meal"
-                value={editor.meal}
-                onChange={(e) => setEditor({ ...editor, meal: e.target.value as Meal })}
-                className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm focus:outline-none"
-              >
-                {MEAL_ORDER.map((m) => (
-                  <option key={m} value={m}>
-                    {MEAL_LABELS[m]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {editor.mode === 'create' && aiTabVisited && (
+              <div className={editor.createTab === 'ai' ? '' : 'hidden'}>
+                <ImportView
+                  embedded
+                  defaultDate={selectedDate}
+                  defaultMeal={editor.meal}
+                  preferDefaults
+                  onMealChange={(nextMeal) =>
+                    setEditor((prev) => (prev ? { ...prev, meal: nextMeal } : prev))
+                  }
+                  sharedImport={null}
+                  onManualCopy={onManualCopy}
+                  onSavedNavigate={(savedDate, savedMeal, savedCount) => {
+                    onDateChange(savedDate);
+                    setEditor(null);
+                    const mealLabel = savedMeal ? MEAL_LABELS[savedMeal] : '';
+                    const countLabel = savedCount ? `${savedCount} item ` : '';
+                    setStatusNotice(
+                      `${countLabel}disimpan ke ${mealLabel ? `${mealLabel} · ` : ''}${fmtDateShort(savedDate)} (${savedDate}).`
+                    );
+                  }}
+                />
+              </div>
+            )}
 
-            {editor.mode === 'create' && editor.createTab === 'favorite' ? (
+            {!(editor.mode === 'create' && editor.createTab === 'ai') && (
+              <div>
+                <label
+                  htmlFor="editor-meal"
+                  className="block text-xs font-semibold pk-text-secondary mb-1"
+                >
+                  Waktu makan
+                </label>
+                <select
+                  id="editor-meal"
+                  value={editor.meal}
+                  onChange={(e) => setEditor({ ...editor, meal: e.target.value as Meal })}
+                  className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm focus:outline-none"
+                >
+                  {MEAL_ORDER.map((m) => (
+                    <option key={m} value={m}>
+                      {MEAL_LABELS[m]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {editor.mode === 'create' && editor.createTab === 'ai' ? null : editor.mode === 'create' && editor.createTab === 'favorite' ? (
               <>
                 <div className="relative">
                   <label htmlFor="fav-search" className="sr-only">
@@ -2552,43 +2611,45 @@ export function TodayView({
               </div>
             )}
 
-            {formError && (
+            {!(editor.mode === 'create' && editor.createTab === 'ai') && formError && (
               <p className="text-sm font-bold pk-danger-text" role="alert">
                 {formError}
               </p>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-3 border-t pk-divider">
-              {editor.mode === 'edit' && editor.log ? (
-                <button
-                  type="button"
-                  onClick={() => editor.log && handleDelete(editor.log)}
-                  className="min-h-[44px] px-3 rounded-xl pk-danger-box text-sm font-bold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Hapus
-                </button>
-              ) : (
-                <span />
-              )}
+            {!(editor.mode === 'create' && editor.createTab === 'ai') && (
+              <div className="flex items-center justify-between gap-2 pt-3 border-t pk-divider">
+                {editor.mode === 'edit' && editor.log ? (
+                  <button
+                    type="button"
+                    onClick={() => editor.log && handleDelete(editor.log)}
+                    className="min-h-[44px] px-3 rounded-xl pk-danger-box text-sm font-bold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Hapus
+                  </button>
+                ) : (
+                  <span />
+                )}
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditor(null)}
-                  className="min-h-[44px] px-4 rounded-xl pk-btn-ghost text-sm font-bold"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || (editor.mode === 'create' && editor.createTab === 'favorite' && !selectedFavorite)}
-                  className="min-h-[44px] px-5 rounded-xl pk-btn-primary disabled:opacity-50 text-sm font-bold"
-                >
-                  {saving ? 'Menyimpan...' : 'Simpan'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditor(null)}
+                    className="min-h-[44px] px-4 rounded-xl pk-btn-ghost text-sm font-bold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || (editor.mode === 'create' && editor.createTab === 'favorite' && !selectedFavorite)}
+                    className="min-h-[44px] px-5 rounded-xl pk-btn-primary disabled:opacity-50 text-sm font-bold"
+                  >
+                    {saving ? 'Menyimpan...' : 'Simpan'}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </form>
         </div>
       )}

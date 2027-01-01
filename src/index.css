@@ -28,7 +28,7 @@
   --pk-ai-bg: rgba(204, 251, 241, 0.65);
   --pk-ai-border: rgba(13, 148, 136, 0.42);
   --pk-ai-text: #0f766e;
-  --pk-header-bg: rgba(255, 255, 255, 0.84);
+  --pk-header-bg: #ffffff;
   --pk-nav-bg: rgba(255, 255, 255, 0.88);
   --pk-ring-track: rgba(15, 23, 42, 0.11);
   --pk-track: rgba(15, 23, 42, 0.1);
@@ -59,7 +59,7 @@
   --pk-ai-bg: rgba(13, 47, 46, 0.78);
   --pk-ai-border: rgba(45, 212, 191, 0.35);
   --pk-ai-text: #5eead4;
-  --pk-header-bg: rgba(11, 17, 20, 0.8);
+  --pk-header-bg: #0b1114;
   --pk-nav-bg: rgba(11, 17, 20, 0.84);
   --pk-ring-track: rgba(255, 255, 255, 0.1);
   --pk-track: rgba(255, 255, 255, 0.09);
@@ -182,8 +182,6 @@
   .pk-header {
     background-color: var(--pk-header-bg);
     border-bottom: 1px solid var(--pk-border);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
   }
 
   .pk-nav {

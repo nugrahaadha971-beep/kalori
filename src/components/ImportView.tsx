@@ -35,6 +35,9 @@ const AI_PROVIDERS: { id: AIProviderId; label: string; url: string }[] = [
 
 interface ImportViewProps {
   defaultDate: string;
+  defaultMeal?: Meal;
+  preferDefaults?: boolean;
+  onMealChange?: (meal: Meal) => void;
   sharedImport: { text: string; seq: number } | null;
   onManualCopy: (title: string, text: string) => void;
   onSavedNavigate: (date: string, meal?: Meal, count?: number) => void;
@@ -87,14 +90,17 @@ export function defaultMealForHour(hour: number): Meal {
 
 export function ImportView({
   defaultDate,
+  defaultMeal,
+  preferDefaults = false,
+  onMealChange,
   sharedImport,
   onManualCopy,
   onSavedNavigate,
   embedded = false,
 }: ImportViewProps) {
   const [promptDate, setPromptDate] = useState(defaultDate || localDate());
-  const [promptMeal, setPromptMeal] = useState<Meal>(() =>
-    defaultMealForHour(new Date().getHours())
+  const [promptMeal, setPromptMeal] = useState<Meal>(
+    () => defaultMeal ?? defaultMealForHour(new Date().getHours())
   );
   const [aiProvider, setAiProvider] = useState<AIProviderId>(() => {
     try {
@@ -133,6 +139,7 @@ export function ImportView({
   const [saving, setSaving] = useState(false);
   const [savedInfo, setSavedInfo] = useState<{ count: number; date: string } | null>(null);
   const [confirmDupPrompt, setConfirmDupPrompt] = useState(false);
+  const [overrideNotice, setOverrideNotice] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -155,6 +162,10 @@ export function ImportView({
   }, [defaultDate]);
 
   useEffect(() => {
+    if (defaultMeal) setPromptMeal(defaultMeal);
+  }, [defaultMeal]);
+
+  useEffect(() => {
     if (!copiedFlag) return;
     const t = window.setTimeout(() => setCopiedFlag(null), 2500);
     return () => window.clearTimeout(t);
@@ -172,14 +183,40 @@ export function ImportView({
       setEditItems([]);
       setDuplicate(false);
       setRepaired(false);
+      setOverrideNotice(null);
       return;
     }
 
     setParseErrors([]);
     setRepaired(res.repaired);
     setOriginal(res.data);
-    setEditDate(res.data.date);
-    setEditMeal(res.data.meal);
+    if (preferDefaults) {
+      const targetDate = promptDate || defaultDate || localDate();
+      const targetMeal = promptMeal;
+      const dateDiff = res.data.date !== targetDate;
+      const mealDiff = res.data.meal !== targetMeal;
+      setEditDate(targetDate);
+      setEditMeal(targetMeal);
+      if (dateDiff && mealDiff) {
+        setOverrideNotice(
+          `Kode dari AI berisi tanggal ${res.data.date} (${MEAL_LABELS[res.data.meal]}). Dipakai pilihan Anda: ${targetDate} (${MEAL_LABELS[targetMeal]}).`
+        );
+      } else if (dateDiff) {
+        setOverrideNotice(
+          `Kode dari AI berisi tanggal ${res.data.date}. Dipakai tanggal pilihan Anda: ${targetDate}.`
+        );
+      } else if (mealDiff) {
+        setOverrideNotice(
+          `Kode dari AI berisi waktu makan ${MEAL_LABELS[res.data.meal]}. Dipakai pilihan Anda: ${MEAL_LABELS[targetMeal]}.`
+        );
+      } else {
+        setOverrideNotice(null);
+      }
+    } else {
+      setEditDate(res.data.date);
+      setEditMeal(res.data.meal);
+      setOverrideNotice(null);
+    }
     setEditNote(res.data.note ?? '');
     setEditItems(
       res.data.items.map((i) => ({
@@ -369,6 +406,7 @@ export function ImportView({
       setConfirmDupPrompt(false);
       setRepaired(false);
       setFromShare(false);
+      setOverrideNotice(null);
       setRawText('');
       try {
         localStorage.removeItem(DRAFT_KEY);
@@ -447,7 +485,11 @@ export function ImportView({
               <select
                 id="prompt-meal"
                 value={promptMeal}
-                onChange={(e) => setPromptMeal(e.target.value as Meal)}
+                onChange={(e) => {
+                  const next = e.target.value as Meal;
+                  setPromptMeal(next);
+                  onMealChange?.(next);
+                }}
                 className="w-full min-h-[44px] rounded-xl pk-input px-2.5 text-sm focus:outline-none"
               >
                 {MEAL_ORDER.map((m) => (
@@ -547,6 +589,7 @@ export function ImportView({
                     setEditItems([]);
                     setDuplicate(false);
                     setConfirmDupPrompt(false);
+                    setOverrideNotice(null);
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl text-xs font-bold pk-text-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 flex items-center gap-1 transition-colors"
                 >
@@ -667,6 +710,16 @@ export function ImportView({
             {repaired && (
               <div className="pk-surface-alt rounded-xl px-3 py-2 text-xs font-medium pk-text-secondary">
                 Format JSON dirapikan otomatis (tanda kutip lengkung atau koma berlebih).
+              </div>
+            )}
+
+            {overrideNotice && (
+              <div
+                className="pk-surface-alt rounded-xl border border-amber-500/40 px-3 py-2 text-xs font-semibold pk-text flex items-start gap-2"
+                role="status"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                <span>{overrideNotice}</span>
               </div>
             )}
 
