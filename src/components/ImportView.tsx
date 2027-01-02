@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import { buildPrompt, localDate, parseCode, total, warnings } from '../lib';
+import { WATER_MAX_ML, buildPrompt, localDate, parseCode, total, warnings } from '../lib';
 import { isDuplicate, saveImport } from '../repo';
 import type { Item, Meal, Payload } from '../types';
 import {
@@ -53,6 +53,7 @@ interface EditableItem {
   p: string;
   c: string;
   f: string;
+  ml: string;
 }
 
 function toNum(v: string): number {
@@ -70,15 +71,27 @@ function toItem(e: EditableItem): Item | null {
   const p = toNum(e.p);
   const c = toNum(e.c);
   const f = toNum(e.f);
+  const mlRaw = e.ml.trim();
+  const mlVal = mlRaw === '' ? undefined : toNum(mlRaw);
   if (
     !name ||
     groupClean.length > 80 ||
     !(grams > 0) ||
-    [kcal, p, c, f].some((x) => !Number.isFinite(x) || x < 0)
+    [kcal, p, c, f].some((x) => !Number.isFinite(x) || x < 0) ||
+    (mlVal !== undefined && (!Number.isFinite(mlVal) || mlVal < 0 || mlVal > WATER_MAX_ML))
   ) {
     return null;
   }
-  return { name, grams, kcal, p, c, f, ...(groupClean ? { group: groupClean } : {}) };
+  return {
+    name,
+    grams,
+    kcal,
+    p,
+    c,
+    f,
+    ...(mlVal !== undefined && mlVal > 0 ? { ml: mlVal } : {}),
+    ...(groupClean ? { group: groupClean } : {}),
+  };
 }
 
 export function defaultMealForHour(hour: number): Meal {
@@ -228,6 +241,7 @@ export function ImportView({
         p: String(i.p),
         c: String(i.c),
         f: String(i.f),
+        ml: typeof i.ml === 'number' && i.ml > 0 ? String(i.ml) : '',
       }))
     );
 
@@ -349,6 +363,7 @@ export function ImportView({
       count: editItems.filter((e) => e.checked).length,
       validCount: validItems.length,
       macros: total(validItems),
+      ml: validItems.reduce((sum, it) => sum + (it.ml && it.ml > 0 ? it.ml : 0), 0),
     };
   }, [editItems]);
 
@@ -704,6 +719,7 @@ export function ImportView({
               </h2>
               <span className="text-sm font-extrabold tabular-nums pk-accent-text">
                 {fmtKcal(selectedSummary.macros.kcal)} kkal
+                {selectedSummary.ml > 0 ? ` · ${fmtKcal(selectedSummary.ml)} ml` : ''}
               </span>
             </div>
 
@@ -837,13 +853,14 @@ export function ImportView({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-5 gap-1.5 sm:gap-2 pl-0 sm:pl-13">
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 pl-0 sm:pl-13">
                         {[
                           { key: 'grams', label: 'Gram' },
                           { key: 'kcal', label: 'Kkal' },
                           { key: 'p', label: 'P (g)' },
                           { key: 'c', label: 'K (g)' },
                           { key: 'f', label: 'L (g)' },
+                          { key: 'ml', label: 'Air (ml)' },
                         ].map((field) => (
                           <div key={field.key}>
                             <label
@@ -958,6 +975,7 @@ export function ImportView({
                 {fmtGram(selectedSummary.macros.p)} g · K{' '}
                 {fmtGram(selectedSummary.macros.c)} g · L{' '}
                 {fmtGram(selectedSummary.macros.f)} g
+                {selectedSummary.ml > 0 ? ` · ${fmtKcal(selectedSummary.ml)} ml` : ''}
               </span>
             </div>
 

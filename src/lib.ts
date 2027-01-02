@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Macro, Item, Payload, Meal, FoodLog, DailyTarget } from './types';
+import type { Macro, Item, Payload, Meal, FoodLog, DailyTarget, WaterEntry } from './types';
 
 export function localDate(d = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -10,6 +10,49 @@ export function nutrition(log: FoodLog): Macro {
   const r = log.grams / log.base.grams;
   const { kcal, p, c, f } = log.base;
   return { kcal: kcal * r, p: p * r, c: c * r, f: f * r };
+}
+
+export const WATER_MIN_ML = 1;
+export const WATER_MAX_ML = 3000;
+export const WATER_DEFAULT_TARGET_ML = 2500;
+export const WATER_MIN_TARGET_ML = 500;
+export const WATER_MAX_TARGET_ML = 6000;
+
+export function waterFromLog(log: Pick<FoodLog, 'grams' | 'base'>): number {
+  const baseMl = log.base.ml;
+  if (
+    typeof baseMl !== 'number' ||
+    !Number.isFinite(baseMl) ||
+    baseMl <= 0 ||
+    !(log.base.grams > 0) ||
+    !(log.grams > 0) ||
+    !Number.isFinite(log.base.grams) ||
+    !Number.isFinite(log.grams)
+  ) {
+    return 0;
+  }
+  return (baseMl * log.grams) / log.base.grams;
+}
+
+export function totalHydrationMl(
+  waters: Pick<WaterEntry, 'ml'>[],
+  logs: Pick<FoodLog, 'grams' | 'base'>[]
+): number {
+  const manualSum = waters.reduce(
+    (s, w) => s + (Number.isFinite(w.ml) && w.ml > 0 ? w.ml : 0),
+    0
+  );
+  const foodSum = logs.reduce((s, l) => s + waterFromLog(l), 0);
+  return manualSum + foodSum;
+}
+
+export function normalizeWaterTarget(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return WATER_DEFAULT_TARGET_ML;
+  const rounded = Math.round(raw);
+  if (rounded < WATER_MIN_TARGET_ML || rounded > WATER_MAX_TARGET_ML) {
+    return WATER_DEFAULT_TARGET_ML;
+  }
+  return rounded;
 }
 
 export const total = (list: Macro[]): Macro =>
@@ -34,6 +77,15 @@ const optionalGroup = z.preprocess(
   z.string().trim().min(1, 'kosong').max(80, 'terlalu panjang').optional()
 );
 
+const optionalMl = z.preprocess(
+  v => (v === null || v === undefined || v === '' ? undefined : v),
+  z.number({ invalid_type_error: 'harus angka' })
+    .finite('harus angka wajar')
+    .min(0, 'tidak boleh negatif')
+    .max(WATER_MAX_ML, `maksimal ${WATER_MAX_ML} ml`)
+    .optional()
+);
+
 export const dateSchema = z.string().refine(s => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number);
@@ -49,6 +101,7 @@ export const payloadSchema = z.object({
     grams: num.refine(n => n > 0, 'harus lebih dari 0'),
     kcal: num, p: num, c: num, f: num,
     group: optionalGroup,
+    ml: optionalMl,
   })).min(1, 'kosong').max(30, 'maksimal 30 item'),
   note: z.string().max(200, 'maksimal 200 karakter').optional(),
 });
@@ -104,6 +157,9 @@ export async function hashPayload(d: Payload): Promise<string> {
       if (i.group && i.group.trim()) {
         baseArr.push(i.group.trim().toLowerCase().replace(/\s+/g, ' '));
       }
+      if (typeof i.ml === 'number' && Number.isFinite(i.ml) && i.ml > 0) {
+        baseArr.push(`ml:${i.ml}`);
+      }
       return JSON.stringify(baseArr);
     })
     .sort();
@@ -114,20 +170,25 @@ export async function hashPayload(d: Payload): Promise<string> {
 
 export function buildPrompt(date: string, meal: Meal): string {
   return `Kamu membantu mencatat gizi. Analisis makanan dari foto atau teks saya.
+Cara mencari angka:
+- Jika bisa mencari web, cari dulu. Urutan sumber: label kemasan dari foto saya, TKPI (panganku.org), USDA FoodData Central, situs resmi merek.
+- Ambil nilai per 100 g, lalu hitung sesuai berat porsi. Bedakan mentah dan matang.
+- Jika tidak bisa mencari atau tidak ketemu, tulis "perkiraan". Jangan mengarang sumber atau tautan.
 Format balasan:
-1. Penjelasan singkat dalam bahasa Indonesia: hidangan yang dikenali dan asumsi porsi (maksimal 2 kalimat).
-2. Rincian per komponen berupa daftar: nama, gram, kkal, P, K, L.
-3. Total kkal dan makro, lalu satu catatan gizi singkat.
-4. Terakhir, satu blok kode berisi JSON dalam satu baris seperti contoh ini:
-{"v":1,"date":"${date}","meal":"${meal}","items":[{"name":"","grams":0,"kcal":0,"p":0,"c":0,"f":0,"group":""}],"note":""}
+1. Dikenali: hidangan dan asumsi porsi (maksimal 2 kalimat).
+2. Rincian per komponen: nama, gram, kkal, P, K, L.
+3. Total kkal, P, K, L.
+4. Analisis singkat (maksimal 3 poin): keseimbangan makro; serat, gula, garam, atau lemak jenuh; satu saran praktis.
+5. Sumber per komponen: nama entri, nilai kkal per 100 g, tautan yang benar-benar dibuka, dan keyakinan (tinggi, sedang, rendah).
+6. Terakhir, satu blok kode berisi JSON satu baris:
+{"v":1,"date":"${date}","meal":"${meal}","items":[{"name":"","grams":0,"kcal":0,"p":0,"c":0,"f":0,"group":"","ml":0}],"note":""}
 Aturan:
-- Jangan memakai tanda kurung kurawal di luar blok kode JSON.
-- Angka di penjelasan, daftar, dan total harus sama persis dengan di JSON.
+- Jangan memakai kurung kurawal di luar blok kode.
+- Angka di penjelasan harus sama dengan di JSON.
 - Satu item per jenis makanan; sertakan minyak, saus, dan minuman manis.
-- Jika saya menyebut satu hidangan (mis. siomay Bandung), tetap rinci komponennya sebagai item terpisah, dan isi group semua komponen dengan nama hidangan itu. Makanan tunggal tidak perlu group.
-- kcal, p, c, f adalah total untuk porsi itu (bukan per 100 g). p, c, f dalam gram.
-- Angka memakai titik desimal, tanpa satuan.
-- Nama makanan dalam bahasa Indonesia.
-- Jika porsi tidak jelas, perkirakan dan tulis asumsinya di note (maksimal 100 karakter).
+- Jika saya menyebut satu hidangan, rinci komponennya dan isi group dengan nama hidangan. Selain itu, hapus group.
+- ml hanya untuk minuman atau kuah yang diminum. Selain itu, hapus ml.
+- kcal, p, c, f adalah total porsi. Angka memakai titik desimal, tanpa satuan.
+- Nama makanan dalam bahasa Indonesia. note maksimal 100 karakter.
 Makanan saya:`;
 }

@@ -7,6 +7,7 @@ import type {
   WeightEntry,
   FastEntry,
   SettingEntry,
+  WaterEntry,
 } from './types';
 
 class AppDB extends Dexie {
@@ -17,6 +18,7 @@ class AppDB extends Dexie {
   weights!: Table<WeightEntry, string>;
   fasts!: Table<FastEntry, string>;
   settings!: Table<SettingEntry, string>;
+  waters!: Table<WaterEntry, string>;
   constructor() {
     super('pencatat-kalori');
     this.version(1).stores({
@@ -45,6 +47,16 @@ class AppDB extends Dexie {
       weights: 'date',
       fasts: 'id, startedAt, endedAt',
       settings: 'key',
+    });
+    this.version(5).stores({
+      foodLogs: 'id, date, importId, createdAt',
+      dailyTargets: 'effectiveFrom',
+      importHistory: 'id, hash, importedAt',
+      favorites: 'id, name',
+      weights: 'date',
+      fasts: 'id, startedAt, endedAt',
+      settings: 'key',
+      waters: 'id, date, createdAt',
     });
   }
 }

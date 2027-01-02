@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../db';
-import { localDate, nutrition, targetFor, total, warnings } from '../lib';
+import { WATER_MAX_ML, localDate, nutrition, targetFor, total, warnings, waterFromLog } from '../lib';
 import {
   addFromFavorite,
   addManual,
@@ -44,6 +44,7 @@ import {
   moveLogs,
   normalizeGroupKey,
   recordBackupNow,
+  restoreWater,
   saveFavorite,
   scaleGroup,
   shouldShowBackupReminder,
@@ -51,7 +52,7 @@ import {
   ungroupLog,
   updatePortion,
 } from '../repo';
-import type { FavoriteFood, FavoriteItem, FoodLog, Item, Macro, Meal } from '../types';
+import type { FavoriteFood, FavoriteItem, FoodLog, Item, Macro, Meal, WaterEntry } from '../types';
 import {
   MEAL_LABELS,
   MEAL_ORDER,
@@ -70,6 +71,7 @@ import {
 import { useBackClose } from '../useBackStack';
 
 import { FastingCard } from './FastingCard';
+import { HydrationCard } from './HydrationCard';
 import { ImportView } from './ImportView';
 
 interface TodayViewProps {
@@ -94,6 +96,7 @@ interface EditorState {
   p: string;
   c: string;
   f: string;
+  ml: string;
 }
 
 interface CopyPreviewState {
@@ -223,11 +226,11 @@ export function TodayView({
   const [moveModal, setMoveModal] = useState<MoveModalState | null>(null);
   const [reminderTick, setReminderTick] = useState(0);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [undoState, setUndoState] = useState<{
-    kind: 'delete' | 'move';
-    label: string;
-    logs: FoodLog[];
-  } | null>(null);
+  const [undoState, setUndoState] = useState<
+    | { kind: 'delete' | 'move'; label: string; logs: FoodLog[] }
+    | { kind: 'water'; label: string; water: WaterEntry }
+    | null
+  >(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -345,11 +348,13 @@ export function TodayView({
       p: '0',
       c: '0',
       f: '0',
+      ml: '',
     });
   };
 
   const openEdit = (log: FoodLog) => {
     const cur = nutrition(log);
+    const curMl = waterFromLog(log);
     setFormError(null);
     setFavMessage(null);
     setAiTabVisited(false);
@@ -366,6 +371,7 @@ export function TodayView({
       p: fmtNumInput(cur.p),
       c: fmtNumInput(cur.c),
       f: fmtNumInput(cur.f),
+      ml: curMl > 0 ? fmtNumInput(curMl) : '',
     });
   };
 
@@ -643,13 +649,22 @@ export function TodayView({
   const handleSaveGroupAsFavorite = (entry: Extract<MealEntry, { kind: 'group' }>) => {
     const items: FavoriteItem[] = entry.logs.map((l) => {
       const cur = nutrition(l);
+      const curMl = waterFromLog(l);
       return {
         name: l.name,
-        base: { grams: l.grams, kcal: cur.kcal, p: cur.p, c: cur.c, f: cur.f },
+        base: {
+          grams: l.grams,
+          kcal: cur.kcal,
+          p: cur.p,
+          c: cur.c,
+          f: cur.f,
+          ...(curMl > 0 ? { ml: curMl } : {}),
+        },
       };
     });
     const totalGrams = items.reduce((sum, it) => sum + it.base.grams, 0);
     const totalMacros = total(items.map((it) => it.base));
+    const totalMl = items.reduce((sum, it) => sum + (it.base.ml ?? 0), 0);
     saveFavoriteWithConfirm(
       entry.groupName,
       {
@@ -658,6 +673,7 @@ export function TodayView({
         p: totalMacros.p,
         c: totalMacros.c,
         f: totalMacros.f,
+        ...(totalMl > 0 ? { ml: totalMl } : {}),
       },
       items,
       () => setStatusNotice(`Grup "${entry.groupName}" tersimpan ke favorit.`),
@@ -685,13 +701,26 @@ export function TodayView({
     const p = parseNum(editor.p);
     const c = parseNum(editor.c);
     const f = parseNum(editor.f);
+    const mlRaw = editor.ml.trim();
+    const mlVal = mlRaw === '' ? undefined : parseNum(mlRaw);
     if (!name || !(grams > 0) || [kcal, p, c, f].some((n) => !Number.isFinite(n) || n < 0)) {
       setFormError('Lengkapi nama dan angka gizi yang valid sebelum menyimpan favorit.');
       return;
     }
+    if (mlVal !== undefined && (!Number.isFinite(mlVal) || mlVal < 0 || mlVal > WATER_MAX_ML)) {
+      setFormError(`Volume air harus antara 0 sampai ${fmtKcal(WATER_MAX_ML)} ml.`);
+      return;
+    }
     saveFavoriteWithConfirm(
       name,
-      { grams, kcal, p, c, f },
+      {
+        grams,
+        kcal,
+        p,
+        c,
+        f,
+        ...(mlVal !== undefined && mlVal > 0 ? { ml: mlVal } : {}),
+      },
       undefined,
       () => setFavMessage('Tersimpan ke makanan favorit.'),
       (msg) => setFormError(msg)
@@ -738,6 +767,8 @@ export function TodayView({
       const pVal = parseNum(editor.p);
       const cVal = parseNum(editor.c);
       const fVal = parseNum(editor.f);
+      const mlRaw = editor.ml.trim();
+      const mlVal = mlRaw === '' ? undefined : parseNum(mlRaw);
 
       if (!name) {
         setFormError('Nama makanan wajib diisi.');
@@ -755,6 +786,10 @@ export function TodayView({
         setFormError('Semua angka gizi harus berupa angka 0 atau lebih.');
         return;
       }
+      if (mlVal !== undefined && (!Number.isFinite(mlVal) || mlVal < 0 || mlVal > WATER_MAX_ML)) {
+        setFormError(`Volume air harus antara 0 sampai ${fmtKcal(WATER_MAX_ML)} ml.`);
+        return;
+      }
 
       const item: Item = {
         name,
@@ -763,6 +798,7 @@ export function TodayView({
         p: pVal,
         c: cVal,
         f: fVal,
+        ...(mlVal !== undefined && mlVal > 0 ? { ml: mlVal } : {}),
         ...(groupClean ? { group: groupClean } : {}),
       };
 
@@ -787,9 +823,13 @@ export function TodayView({
 
   const handleUndo = async () => {
     if (!undoState) return;
-    const toRestore = undoState.logs;
+    const current = undoState;
     setUndoState(null);
-    await db.foodLogs.bulkPut(toRestore);
+    if (current.kind === 'water') {
+      await restoreWater(current.water);
+      return;
+    }
+    await db.foodLogs.bulkPut(current.logs);
   };
 
   const remainingKcal = activeTarget ? activeTarget.kcal - dayMacros.kcal : null;
@@ -799,7 +839,10 @@ export function TodayView({
     if (!editor || editor.mode !== 'edit' || !editor.log) return null;
     const g = parseNum(editor.grams);
     if (!(g > 0 && Number.isFinite(g))) return null;
-    return nutrition({ ...editor.log, grams: g });
+    return {
+      ...nutrition({ ...editor.log, grams: g }),
+      ml: waterFromLog({ ...editor.log, grams: g }),
+    };
   }, [editor]);
 
   const favPreview = useMemo(() => {
@@ -817,6 +860,10 @@ export function TodayView({
       p: selectedFavorite.base.p * r,
       c: selectedFavorite.base.c * r,
       f: selectedFavorite.base.f * r,
+      ml:
+        typeof selectedFavorite.base.ml === 'number' && selectedFavorite.base.ml > 0
+          ? selectedFavorite.base.ml * r
+          : 0,
       items,
     };
   }, [selectedFavorite, editor]);
@@ -868,7 +915,7 @@ export function TodayView({
     : dayMacros.kcal > 0
     ? 1
     : 0;
-  const ringRadius = 48;
+  const ringRadius = 41;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - calorieProgress);
 
@@ -916,10 +963,10 @@ export function TodayView({
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
       {backupReminder.show && (
         <div
-          className="md:col-span-12 pk-card p-4 flex flex-wrap items-center justify-between gap-3 border-amber-500/35"
+          className="md:col-span-12 pk-card p-3.5 flex flex-wrap items-center justify-between gap-2.5 border-amber-500/35"
           role="region"
           aria-label="Pengingat backup"
         >
@@ -959,12 +1006,9 @@ export function TodayView({
         </div>
       )}
 
-      {/* Timer Puasa Intermiten */}
-      <FastingCard />
-
       {/* Date Navigator */}
       <section className="md:col-span-12" aria-label="Pemilih tanggal">
-        <div className="pk-card rounded-xl px-2 py-1.5 flex items-center justify-between gap-2">
+        <div className="pk-card rounded-2xl px-2 py-1.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => onDateChange(shiftDate(selectedDate, -1))}
@@ -974,7 +1018,7 @@ export function TodayView({
             <ChevronLeft className="w-5 h-5" />
           </button>
 
-          <div className="flex items-center justify-center gap-2 min-w-0 flex-1 flex-wrap">
+          <div className="flex items-center justify-center gap-1.5 min-w-0 flex-1 flex-wrap">
             <Calendar className="w-4 h-4 pk-accent-text shrink-0 hidden sm:block" aria-hidden="true" />
             <label htmlFor="today-date-input" className="sr-only">
               Pilih tanggal
@@ -984,13 +1028,13 @@ export function TodayView({
               type="date"
               value={selectedDate}
               onChange={(e) => e.target.value && onDateChange(e.target.value)}
-              className="min-h-[44px] max-w-[170px] text-center bg-transparent text-sm font-bold tabular-nums pk-text rounded-lg px-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="min-h-[44px] max-w-[160px] text-center bg-transparent text-sm font-bold tabular-nums pk-text rounded-lg px-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             {selectedDate !== today && (
               <button
                 type="button"
                 onClick={() => onDateChange(today)}
-                className="min-h-[36px] px-3 rounded-full pk-badge-emerald text-xs font-bold whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-3 rounded-full pk-badge-emerald text-xs font-bold whitespace-nowrap shrink-0"
               >
                 Ke Hari Ini
               </button>
@@ -1010,102 +1054,102 @@ export function TodayView({
 
       {/* Kartu Informasi Gizi */}
       <section className="md:col-span-12">
-        <div className="pk-card p-4 flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className="pk-card p-3.5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <h1 className="text-xl font-extrabold tracking-tight pk-text leading-tight">
+              <h1 className="text-lg font-extrabold tracking-tight pk-text leading-tight truncate">
                 Informasi Gizi
               </h1>
-              <p className="text-xs sm:text-sm pk-text-muted mt-0.5 truncate">
+              <p className="text-xs pk-text-muted mt-0.5 truncate">
                 {fmtDateFull(selectedDate)}
               </p>
             </div>
-            {isOver && (
-              <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold pk-danger-box whitespace-nowrap shrink-0">
-                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                Melebihi
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={onGoToSettings}
+              className="min-h-[44px] -my-1 px-3 rounded-full pk-badge-emerald text-xs font-bold whitespace-nowrap shrink-0 hover:brightness-105 transition-all"
+            >
+              Atur target
+            </button>
           </div>
 
-          {/* Bagian utama 2 kolom: Donut ring + Total Dikonsumsi */}
-          <div className="grid grid-cols-2 gap-4 items-center">
-            <div className="flex flex-col items-center gap-2">
-              <div className="relative w-32 h-32 shrink-0">
-                <svg
-                  viewBox="0 0 120 120"
-                  className="w-full h-full -rotate-90"
-                  role="img"
-                  aria-label="Progres kalori harian"
-                >
-                  <defs>
-                    <linearGradient id="pk-emerald-ring" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor={isOver ? '#F97066' : '#10B981'} />
-                      <stop offset="100%" stopColor={isOver ? '#EF4444' : '#34D399'} />
-                    </linearGradient>
-                  </defs>
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--pk-ring-track)"
-                    strokeWidth="10"
-                  />
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="url(#pk-emerald-ring)"
-                    strokeWidth="10"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringDashOffset}
-                    className="transition-[stroke-dashoffset] duration-300"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-                  <span
-                    className={`text-2xl font-extrabold tabular-nums leading-none ${
-                      isOver ? 'pk-danger-text' : 'pk-text'
-                    }`}
-                  >
-                    {activeTarget
-                      ? fmtKcal(Math.abs(remainingKcal ?? 0))
-                      : fmtKcal(dayMacros.kcal)}
-                  </span>
-                  <span className="text-[11px] font-semibold pk-text-muted mt-1 leading-tight">
-                    {activeTarget
-                      ? isOver
-                        ? 'Kelebihan kkal'
-                        : 'Sisa kkal'
-                      : 'Tercatat'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onGoToSettings}
-                className="min-h-[36px] px-3 rounded-full pk-badge-emerald text-xs font-bold whitespace-nowrap"
+          {/* Bagian utama ramping: Donut ring + Total Dikonsumsi */}
+          <div className="grid grid-cols-[auto_1fr] gap-3.5 items-center">
+            <div className="relative w-24 h-24 shrink-0">
+              <svg
+                viewBox="0 0 100 100"
+                className="w-full h-full -rotate-90"
+                role="img"
+                aria-label="Progres kalori harian"
               >
-                Atur target
-              </button>
+                <defs>
+                  <linearGradient id="pk-emerald-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor={isOver ? '#F97066' : '#10B981'} />
+                    <stop offset="100%" stopColor={isOver ? '#EF4444' : '#34D399'} />
+                  </linearGradient>
+                </defs>
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--pk-ring-track)"
+                  strokeWidth="9"
+                />
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="url(#pk-emerald-ring)"
+                  strokeWidth="9"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                  className="transition-[stroke-dashoffset] duration-300"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-1.5">
+                <span
+                  className={`text-lg font-extrabold tabular-nums leading-none ${
+                    isOver ? 'pk-danger-text' : 'pk-text'
+                  }`}
+                >
+                  {activeTarget
+                    ? fmtKcal(Math.abs(remainingKcal ?? 0))
+                    : fmtKcal(dayMacros.kcal)}
+                </span>
+                <span className="text-[10px] font-semibold pk-text-muted mt-0.5 leading-tight">
+                  {activeTarget
+                    ? isOver
+                      ? 'Lebih kkal'
+                      : 'Sisa kkal'
+                    : 'Tercatat'}
+                </span>
+              </div>
             </div>
 
-            <div className="flex flex-col gap-2 min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold pk-text-muted">
-                <Flame className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">Total Dikonsumsi</span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold pk-text-muted min-w-0">
+                  <Flame className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Total Dikonsumsi</span>
+                </div>
+                {isOver && (
+                  <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold pk-danger-box whitespace-nowrap shrink-0">
+                    <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                    Melebihi
+                  </span>
+                )}
               </div>
               <div className="flex items-baseline gap-1.5 flex-wrap">
-                <span className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums leading-none pk-text">
+                <span className="text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums leading-none pk-text">
                   {fmtKcal(dayMacros.kcal)}
                 </span>
-                <span className="text-sm font-bold pk-text-muted">kkal</span>
+                <span className="text-xs sm:text-sm font-bold pk-text-muted">kkal</span>
               </div>
               {activeTarget ? (
-                <div className="text-xs pk-text-muted tabular-nums flex flex-col gap-0.5">
+                <div className="text-xs pk-text-muted tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span>Target: {fmtKcal(activeTarget.kcal)} kkal</span>
                   <span className="font-semibold pk-accent-text">
                     {activeTarget.kcal > 0
@@ -1122,14 +1166,14 @@ export function TodayView({
           </div>
 
           {/* Baris makro 3 kolom sejajar */}
-          <div className="grid grid-cols-3 gap-3 pt-3 border-t pk-divider">
+          <div className="grid grid-cols-3 gap-2.5 pt-2.5 border-t pk-divider">
             {macroRows.map((m) => {
               const vis = macroVisuals[m.label] ?? macroVisuals.Protein;
               const MacroIcon = vis.Icon;
               const ratio = m.target && m.target > 0 ? m.value / m.target : 0;
               const pct = m.target && m.target > 0 ? Math.round(ratio * 100) : null;
               return (
-                <div key={m.label} className="flex flex-col gap-1.5 min-w-0">
+                <div key={m.label} className="flex flex-col gap-1 min-w-0">
                   <div className="flex items-center justify-between gap-1 text-xs tabular-nums min-w-0">
                     <span className={`inline-flex items-center gap-1 font-bold truncate ${vis.textCls}`}>
                       <MacroIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1159,11 +1203,11 @@ export function TodayView({
           </div>
 
           {/* Baris 3 tombol sejajar */}
-          <div className="grid grid-cols-3 gap-2 pt-1">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => openCreate('breakfast', 'manual')}
-              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 pk-btn-primary shadow-[0_0_20px_rgba(16,185,129,0.25)] font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
+              className="min-h-[52px] sm:min-h-[44px] px-1.5 py-1.5 pk-btn-primary shadow-[0_0_20px_rgba(16,185,129,0.25)] font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span>Tambah Manual</span>
@@ -1171,7 +1215,7 @@ export function TodayView({
             <button
               type="button"
               onClick={openImportPanel}
-              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 pk-btn-ai font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
+              className="min-h-[52px] sm:min-h-[44px] px-1.5 py-1.5 pk-btn-ai font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <span>Import AI</span>
@@ -1179,7 +1223,7 @@ export function TodayView({
             <button
               type="button"
               onClick={() => openCreate('breakfast', 'favorite')}
-              className="min-h-[56px] sm:min-h-[48px] px-1.5 py-2 pk-btn-ghost font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
+              className="min-h-[52px] sm:min-h-[44px] px-1.5 py-1.5 pk-btn-ghost font-bold text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all"
             >
               <Star className="w-4 h-4 shrink-0 text-amber-500 dark:text-amber-300" />
               <span>Favorit ({favorites?.length ?? 0})</span>
@@ -1188,8 +1232,24 @@ export function TodayView({
         </div>
       </section>
 
+      {/* Kartu Hidrasi Harian */}
+      <HydrationCard
+        selectedDate={selectedDate}
+        logs={logs ?? []}
+        onWaterDeleted={(entry) =>
+          setUndoState({
+            kind: 'water',
+            label: `Air ${fmtKcal(entry.ml)} ml`,
+            water: entry,
+          })
+        }
+      />
+
+      {/* Timer Puasa Intermiten */}
+      <FastingCard />
+
       {/* Jurnal Makan */}
-      <section className="md:col-span-12 flex flex-col gap-3">
+      <section className="md:col-span-12 flex flex-col gap-2.5 pt-0.5">
         <div className="flex items-baseline justify-between gap-2 px-1">
           <h2 className="text-lg font-extrabold tracking-tight pk-text">
             Jurnal Makan
@@ -1200,7 +1260,7 @@ export function TodayView({
         </div>
 
         {isLoading ? (
-          <div className="pk-card p-6 text-sm pk-text-muted">
+          <div className="pk-card p-3.5 text-sm pk-text-muted">
             Memuat catatan harian...
           </div>
         ) : (
@@ -1217,7 +1277,7 @@ export function TodayView({
                   key={meal}
                   className="pk-card overflow-hidden flex flex-col"
                 >
-                  <div className="p-4 flex flex-col gap-2.5 border-b pk-divider">
+                  <div className="p-3.5 flex flex-col gap-2 border-b pk-divider">
                     <div className="flex items-center gap-3">
                       <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${boxCls}`}>
                         <MealIcon className="w-5 h-5" aria-hidden="true" />
@@ -1291,6 +1351,7 @@ export function TodayView({
                         if (entry.kind === 'single') {
                           const log = entry.log;
                           const n = nutrition(log);
+                          const mlVal = waterFromLog(log);
                           return (
                             <li key={log.id}>
                               <button
@@ -1304,6 +1365,7 @@ export function TodayView({
                                   </div>
                                   <div className="text-xs pk-text-muted tabular-nums mt-0.5">
                                     {fmtGram(log.grams)} g · P {fmtGram(n.p)} g · K {fmtGram(n.c)} g · L {fmtGram(n.f)} g
+                                    {mlVal > 0 ? ` · ${fmtKcal(mlVal)} ml` : ''}
                                     {log.source === 'ai-import' ? ' · Import AI' : ' · Manual'}
                                   </div>
                                 </div>
@@ -1400,6 +1462,7 @@ export function TodayView({
                                 <ul className="divide-y pk-divider">
                                   {entry.logs.map((log) => {
                                     const n = nutrition(log);
+                                    const mlVal = waterFromLog(log);
                                     return (
                                       <li key={log.id}>
                                         <button
@@ -1413,6 +1476,7 @@ export function TodayView({
                                             </div>
                                             <div className="text-xs pk-text-muted tabular-nums mt-0.5">
                                               {fmtGram(log.grams)} g · P {fmtGram(n.p)} g · K {fmtGram(n.c)} g · L {fmtGram(n.f)} g
+                                              {mlVal > 0 ? ` · ${fmtKcal(mlVal)} ml` : ''}
                                             </div>
                                           </div>
                                           <div className="text-right shrink-0 tabular-nums text-sm font-bold pk-text">
@@ -1445,7 +1509,9 @@ export function TodayView({
         >
           <span className="text-sm font-semibold pk-text truncate">
             {undoState.kind === 'move' ? 'Dipindahkan' : 'Dihapus'}: {undoState.label}
-            {undoState.logs.length > 1 ? ` (${undoState.logs.length} item)` : ''}
+            {undoState.kind !== 'water' && undoState.logs.length > 1
+              ? ` (${undoState.logs.length} item)`
+              : ''}
           </span>
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -2152,6 +2218,12 @@ export function TodayView({
                       f: fmtNumInput(
                         editorPortionPreview ? editorPortionPreview.f : cur.f
                       ),
+                      ml: (() => {
+                        const mlPreview = editorPortionPreview
+                          ? editorPortionPreview.ml
+                          : waterFromLog(editor.log);
+                        return mlPreview > 0 ? fmtNumInput(mlPreview) : '';
+                      })(),
                     });
                   }}
                   className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
@@ -2339,6 +2411,7 @@ export function TodayView({
                         </div>
                         <div className="text-xs pk-text-secondary">
                           Protein {fmtGram(favPreview.p)} g · Karbo {fmtGram(favPreview.c)} g · Lemak {fmtGram(favPreview.f)} g
+                          {favPreview.ml > 0 ? ` · Air ${fmtKcal(favPreview.ml)} ml` : ''}
                         </div>
                         {favPreview.items && favPreview.items.length > 0 && (
                           <ul className="mt-2 pt-2 border-t pk-divider divide-y pk-divider text-xs">
@@ -2463,6 +2536,16 @@ export function TodayView({
                         </div>
                       </div>
                     </div>
+                    {editorPortionPreview.ml > 0 && (
+                      <div className="mt-2 pt-2 border-t pk-divider flex items-center justify-between text-xs tabular-nums">
+                        <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                          Air / kuah
+                        </span>
+                        <span className="font-bold pk-text">
+                          {fmtKcal(editorPortionPreview.ml)} ml
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -2572,6 +2655,24 @@ export function TodayView({
                       className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="editor-ml"
+                    className="block text-xs font-semibold pk-text-secondary mb-1"
+                  >
+                    Air / kuah (ml, opsional)
+                  </label>
+                  <input
+                    id="editor-ml"
+                    type="text"
+                    inputMode="decimal"
+                    value={editor.ml}
+                    onChange={(e) => setEditor({ ...editor, ml: e.target.value })}
+                    placeholder="Kosongkan jika makanan padat (0–3000)"
+                    className="w-full min-h-[44px] rounded-xl pk-input px-3 text-sm tabular-nums focus:outline-none"
+                  />
                 </div>
 
                 <div className="flex items-end gap-2">

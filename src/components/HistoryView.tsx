@@ -26,6 +26,7 @@ import {
 import { useBackClose } from '../useBackStack';
 import { usePWAInstall } from '../usePWAInstall';
 import { FastingHistorySection } from './FastingHistorySection';
+import { HydrationHistoryCard } from './HydrationHistoryCard';
 
 interface HistoryViewProps {
   theme: 'light' | 'dark';
@@ -44,13 +45,14 @@ const ACTIVITY_OPTIONS = [
 interface RestorePreview {
   text: string;
   fileName: string;
-  schemaVersion: 1 | 2 | 3 | 4 | 5;
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6;
   foodLogs: number;
   dailyTargets: number;
   importHistory: number;
   favorites: number;
   weights: number;
   fasts: number;
+  waters: number;
 }
 
 export function HistoryView({
@@ -291,9 +293,10 @@ export function HistoryView({
           parsed.schemaVersion !== 2 &&
           parsed.schemaVersion !== 3 &&
           parsed.schemaVersion !== 4 &&
-          parsed.schemaVersion !== 5)
+          parsed.schemaVersion !== 5 &&
+          parsed.schemaVersion !== 6)
       ) {
-        setBackupErr('File bukan backup Pencatat Kalori versi 1, 2, 3, 4, atau 5 yang valid.');
+        setBackupErr('File bukan backup Pencatat Kalori versi 1, 2, 3, 4, 5, atau 6 yang valid.');
         return;
       }
       setRestorePreview({
@@ -306,6 +309,7 @@ export function HistoryView({
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites.length : 0,
         weights: Array.isArray(parsed.weights) ? parsed.weights.length : 0,
         fasts: Array.isArray(parsed.fasts) ? parsed.fasts.length : 0,
+        waters: Array.isArray(parsed.waters) ? parsed.waters.length : 0,
       });
       setRestoreMode('merge');
     } catch {
@@ -935,6 +939,9 @@ export function HistoryView({
         {/* Riwayat Puasa 30 Hari */}
         <FastingHistorySection />
 
+        {/* Riwayat Hidrasi 7 / 30 Hari */}
+        <HydrationHistoryCard />
+
         {/* Backup & Restore */}
         <div className="pk-card rounded-2xl p-4 flex flex-col gap-4">
           <div className="border-b pk-divider pb-3">
@@ -998,8 +1005,11 @@ export function HistoryView({
                   {restorePreview.schemaVersion >= 4
                     ? ` · ${restorePreview.weights} berat badan`
                     : ''}
-                  {restorePreview.schemaVersion === 5
+                  {restorePreview.schemaVersion >= 5
                     ? ` · ${restorePreview.fasts} catatan puasa`
+                    : ''}
+                  {restorePreview.schemaVersion === 6
+                    ? ` · ${restorePreview.waters} catatan air`
                     : ''}
                 </p>
               </div>

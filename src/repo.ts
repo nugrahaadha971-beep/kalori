@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { db } from './db';
-import { dateSchema, hashPayload, localDate } from './lib';
+import {
+  WATER_DEFAULT_TARGET_ML,
+  WATER_MAX_ML,
+  WATER_MAX_TARGET_ML,
+  WATER_MIN_ML,
+  WATER_MIN_TARGET_ML,
+  dateSchema,
+  hashPayload,
+  localDate,
+  normalizeWaterTarget,
+} from './lib';
 import type {
   Payload,
   Item,
@@ -10,6 +20,7 @@ import type {
   FavoriteFood,
   FavoriteItem,
   WeightEntry,
+  WaterEntry,
   FastEntry,
   FastPlan,
   FastingPlanSetting,
@@ -165,10 +176,19 @@ export function selectTargetsForMerge(
   return toAdd;
 }
 
+function normalizeOptionalMl(ml?: number): number | undefined {
+  if (ml === undefined || ml === null) return undefined;
+  if (!Number.isFinite(ml) || ml < 0 || ml > WATER_MAX_ML) {
+    throw new Error(`Volume air (ml) harus antara 0 sampai ${WATER_MAX_ML} ml`);
+  }
+  return ml > 0 ? Math.round(ml * 10) / 10 : undefined;
+}
+
 function newLog(item: Item, date: string, meal: Meal,
   source: FoodLog['source'], importId?: string, groupId?: string): FoodLog {
   const now = Date.now();
   const { name, grams, kcal, p, c, f } = item;
+  const ml = normalizeOptionalMl(item.ml);
   const cleanGroup = normalizeGroupName(item.group);
   return {
     id: crypto.randomUUID(),
@@ -176,7 +196,7 @@ function newLog(item: Item, date: string, meal: Meal,
     meal,
     name,
     grams,
-    base: { grams, kcal, p, c, f },
+    base: { grams, kcal, p, c, f, ...(ml !== undefined ? { ml } : {}) },
     source,
     ...(importId ? { importId } : {}),
     ...(cleanGroup ? { group: cleanGroup } : {}),
@@ -225,6 +245,7 @@ export async function correctLog(id: string, item: Item, meal: Meal): Promise<vo
   const { name, grams, kcal, p, c, f } = item;
   if (!(grams > 0) || [grams, kcal, p, c, f].some(n => !Number.isFinite(n) || n < 0))
     throw new Error('Angka tidak valid');
+  const ml = normalizeOptionalMl(item.ml);
   const cleanGroup = normalizeGroupName(item.group);
   if (cleanGroup && cleanGroup.length > 80) throw new Error('Nama grup maksimal 80 karakter');
   await db.transaction('rw', db.foodLogs, async () => {
@@ -237,7 +258,7 @@ export async function correctLog(id: string, item: Item, meal: Meal): Promise<vo
       name,
       meal,
       grams,
-      base: { grams, kcal, p, c, f },
+      base: { grams, kcal, p, c, f, ...(ml !== undefined ? { ml } : {}) },
       group: resolved.group,
       groupId: resolved.groupId,
       updatedAt: Date.now(),
@@ -297,7 +318,7 @@ export async function scaleGroup(
 
 export async function saveFavorite(
   name: string,
-  base: Macro & { grams: number },
+  base: Macro & { grams: number; ml?: number },
   items?: FavoriteItem[]
 ): Promise<string> {
   const cleanName = name.trim();
@@ -306,6 +327,7 @@ export async function saveFavorite(
   const { grams, kcal, p, c, f } = base;
   if (!(grams > 0) || [grams, kcal, p, c, f].some(v => !Number.isFinite(v) || v < 0))
     throw new Error('Angka gizi tidak valid');
+  const baseMl = normalizeOptionalMl(base.ml);
 
   let cleanItems: FavoriteItem[] | undefined;
   if (items !== undefined) {
@@ -317,9 +339,17 @@ export async function saveFavorite(
       const b = it.base;
       if (!(b.grams > 0) || [b.grams, b.kcal, b.p, b.c, b.f].some(v => !Number.isFinite(v) || v < 0))
         throw new Error('Angka gizi komponen tidak valid');
+      const compMl = normalizeOptionalMl(b.ml);
       return {
         name: itName,
-        base: { grams: b.grams, kcal: b.kcal, p: b.p, c: b.c, f: b.f },
+        base: {
+          grams: b.grams,
+          kcal: b.kcal,
+          p: b.p,
+          c: b.c,
+          f: b.f,
+          ...(compMl !== undefined ? { ml: compMl } : {}),
+        },
       };
     });
   }
@@ -332,7 +362,7 @@ export async function saveFavorite(
   await db.favorites.put({
     id,
     name: cleanName,
-    base: { grams, kcal, p, c, f },
+    base: { grams, kcal, p, c, f, ...(baseMl !== undefined ? { ml: baseMl } : {}) },
     ...(cleanItems ? { items: cleanItems } : {}),
   });
   return id;
@@ -422,6 +452,39 @@ export async function saveWeight(kg: number, date = localDate()): Promise<void> 
 }
 
 export const deleteWeight = (date: string) => db.weights.delete(date);
+
+export const WATER_TARGET_SETTING_KEY = 'waterTargetMl';
+
+export async function addWater(ml: number, date = localDate()): Promise<WaterEntry> {
+  dateSchema.parse(date);
+  if (!Number.isFinite(ml) || ml < WATER_MIN_ML || ml > WATER_MAX_ML) {
+    throw new Error(`Jumlah air harus antara ${WATER_MIN_ML} sampai ${WATER_MAX_ML} ml.`);
+  }
+  const now = Date.now();
+  const entry: WaterEntry = {
+    id: crypto.randomUUID(),
+    date,
+    ml: Math.round(ml),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.waters.add(entry);
+  return entry;
+}
+
+export const deleteWater = (id: string) => db.waters.delete(id);
+
+export const restoreWater = (entry: WaterEntry) => db.waters.put(entry);
+
+export async function saveWaterTarget(ml: number): Promise<void> {
+  if (!Number.isFinite(ml) || ml < WATER_MIN_TARGET_ML || ml > WATER_MAX_TARGET_ML) {
+    throw new Error(`Target hidrasi harus antara ${WATER_MIN_TARGET_ML} sampai ${WATER_MAX_TARGET_ML} ml.`);
+  }
+  await db.settings.put({
+    key: WATER_TARGET_SETTING_KEY,
+    value: Math.round(ml),
+  });
+}
 
 export const FASTING_PLAN_SETTING_KEY = 'fastingPlan';
 
@@ -609,7 +672,14 @@ export async function saveImport(original: Payload, edited: Payload, raw: string
 }
 
 const n = z.number().finite().min(0);
-const baseSchema = z.object({ grams: n.positive(), kcal: n, p: n, c: n, f: n });
+const baseSchema = z.object({
+  grams: n.positive(),
+  kcal: n,
+  p: n,
+  c: n,
+  f: n,
+  ml: n.max(WATER_MAX_ML).optional(),
+});
 const backupBaseFields = {
   app: z.literal('pencatat-kalori'),
   exportedAt: z.string(),
@@ -655,6 +725,16 @@ const fastSchema = z.object({
   updatedAt: n,
 });
 
+const waterSchema = z.object({
+  id: z.string().min(1),
+  date: dateSchema,
+  ml: z.number().finite().min(WATER_MIN_ML).max(WATER_MAX_ML),
+  createdAt: n,
+  updatedAt: n,
+});
+
+const waterTargetSchema = z.number().finite().min(WATER_MIN_TARGET_ML).max(WATER_MAX_TARGET_ML);
+
 const backupSchema = z.discriminatedUnion('schemaVersion', [
   z.object({
     ...backupBaseFields,
@@ -687,17 +767,31 @@ const backupSchema = z.discriminatedUnion('schemaVersion', [
     weights: z.array(weightSchema),
     fasts: z.array(fastSchema),
   }),
+  z.object({
+    ...backupBaseFields,
+    schemaVersion: z.literal(6),
+    favorites: z.array(favoriteSchemaV3),
+    weights: z.array(weightSchema),
+    fasts: z.array(fastSchema),
+    waters: z.array(waterSchema),
+    waterTargetMl: waterTargetSchema.optional(),
+  }),
 ]);
 
 export async function exportBackup(): Promise<Blob> {
+  const targetSetting = await db.settings.get(WATER_TARGET_SETTING_KEY);
+  const waterTargetMl =
+    targetSetting !== undefined ? normalizeWaterTarget(targetSetting.value) : WATER_DEFAULT_TARGET_ML;
   const data = {
-    app: 'pencatat-kalori', schemaVersion: 5, exportedAt: new Date().toISOString(),
+    app: 'pencatat-kalori', schemaVersion: 6, exportedAt: new Date().toISOString(),
     foodLogs: await db.foodLogs.toArray(),
     dailyTargets: await db.dailyTargets.toArray(),
     importHistory: await db.importHistory.toArray(),
     favorites: await db.favorites.toArray(),
     weights: await db.weights.toArray(),
     fasts: await db.fasts.toArray(),
+    waters: await db.waters.toArray(),
+    waterTargetMl,
   };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
@@ -711,12 +805,12 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
   }
   const parsed = backupSchema.safeParse(rawJson); // gagal = database tidak disentuh
   if (!parsed.success) {
-    throw new Error('Format file backup tidak sesuai dengan Pencatat Kalori (versi 1–5).');
+    throw new Error('Format file backup tidak sesuai dengan Pencatat Kalori (versi 1–6).');
   }
   const data = parsed.data;
   await db.transaction(
     'rw',
-    [db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, db.weights, db.fasts],
+    [db.foodLogs, db.dailyTargets, db.importHistory, db.favorites, db.weights, db.fasts, db.waters, db.settings],
     async () => {
       if (mode === 'replace') {
         await Promise.all([
@@ -726,6 +820,7 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
           db.favorites.clear(),
           db.weights.clear(),
           db.fasts.clear(),
+          db.waters.clear(),
         ]);
       }
       const logs = data.foodLogs as FoodLog[];
@@ -745,7 +840,8 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
         data.schemaVersion === 2 ||
         data.schemaVersion === 3 ||
         data.schemaVersion === 4 ||
-        data.schemaVersion === 5
+        data.schemaVersion === 5 ||
+        data.schemaVersion === 6
       ) {
         if (mode === 'replace') {
           await db.favorites.bulkPut(data.favorites as FavoriteFood[]);
@@ -757,14 +853,14 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
           }
         }
       }
-      if (data.schemaVersion === 4 || data.schemaVersion === 5) {
+      if (data.schemaVersion === 4 || data.schemaVersion === 5 || data.schemaVersion === 6) {
         const incoming = data.weights as WeightEntry[];
         const oldWeights = await db.weights.bulkGet(incoming.map(w => w.date));
         await db.weights.bulkPut(
           incoming.filter((w, i) => !oldWeights[i] || w.updatedAt > oldWeights[i]!.updatedAt)
         );
       }
-      if (data.schemaVersion === 5) {
+      if (data.schemaVersion === 5 || data.schemaVersion === 6) {
         const incomingFasts = data.fasts as FastEntry[];
         if (mode === 'replace') {
           await db.fasts.bulkPut(incomingFasts);
@@ -774,6 +870,23 @@ export async function restoreBackup(text: string, mode: 'merge' | 'replace') {
           if (fastsToPut.length > 0) {
             await db.fasts.bulkPut(fastsToPut);
           }
+        }
+      }
+      if (data.schemaVersion === 6) {
+        const incomingWaters = data.waters as WaterEntry[];
+        if (mode === 'replace') {
+          await db.waters.bulkPut(incomingWaters);
+        } else {
+          const oldWaters = await db.waters.bulkGet(incomingWaters.map(w => w.id));
+          await db.waters.bulkPut(
+            incomingWaters.filter((w, i) => !oldWaters[i] || w.updatedAt > oldWaters[i]!.updatedAt)
+          );
+        }
+        if (data.waterTargetMl !== undefined) {
+          await db.settings.put({
+            key: WATER_TARGET_SETTING_KEY,
+            value: Math.round(data.waterTargetMl),
+          });
         }
       }
     }
